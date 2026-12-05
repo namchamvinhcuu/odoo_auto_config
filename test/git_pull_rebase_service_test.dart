@@ -396,6 +396,11 @@ void main() {
 
     String mergeHead() => p.join(fx.local, '.git', 'MERGE_HEAD');
 
+    /// Leave unmerged files behind but no MERGE_HEAD. Deletes the file itself:
+    /// `git update-ref -d MERGE_HEAD` is refused ("refusing to update
+    /// pseudoref") since git 2.52+, which turned these two tests red.
+    void dropMergeHead() => File(mergeHead()).deleteSync();
+
     test('MERGE_HEAD + unmerged → no offer (both), pullRebase refused, '
         'merge left as is', () async {
       await conflictingMergePull();
@@ -424,7 +429,7 @@ void main() {
 
     test('unmerged files only (no MERGE_HEAD) → no offer', () async {
       await conflictingMergePull();
-      await _git(['update-ref', '-d', 'MERGE_HEAD'], fx.local);
+      dropMergeHead();
       expect(File(mergeHead()).existsSync(), isFalse);
 
       expect(await GitPullRebaseService.canOfferPullRebase(fx.local), isFalse);
@@ -436,7 +441,7 @@ void main() {
     test('workingDir is a SUBDIR, unmerged file at the top level → no offer, '
         'pullRebase refused', () async {
       await conflictingMergePull();
-      await _git(['update-ref', '-d', 'MERGE_HEAD'], fx.local);
+      dropMergeHead();
       final sub = Directory(p.join(fx.local, 'sub'))..createSync();
       expect(await fx.divergence(), (1, 1));
 
