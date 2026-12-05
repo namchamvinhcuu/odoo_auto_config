@@ -26,7 +26,7 @@ class _FolderStructureScreenState extends State<FolderStructureScreen> {
   bool _createVenvDir = true;
   bool _generating = false;
 
-  final _odooVersions = [14, 15, 16, 17, 18];
+  final _odooVersions = OdooVersions.supported;
 
   Future<void> _generate() async {
     if (_baseDir.isEmpty || _projectNameController.text.isEmpty) return;

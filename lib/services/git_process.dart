@@ -40,13 +40,16 @@ Future<ProcessResult> runGit(
   List<String> args, {
   required String workingDir,
   String? executable,
+  Map<String, String>? environment,
 }) async {
+  // Caller [environment] goes AFTER kGitEnvironment so it can override it.
+  // Use it for secrets (see GitTokenService.authEnv) — never put them in args.
   return Process.run(
     executable ?? await GitService.gitPath,
     args,
     workingDirectory: workingDir,
     runInShell: true,
-    environment: kGitEnvironment,
+    environment: {...kGitEnvironment, ...?environment},
   );
 }
 

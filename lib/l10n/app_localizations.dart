@@ -2824,6 +2824,12 @@ abstract class AppLocalizations {
   /// **'No PostgreSQL Docker container running'**
   String get noPostgresContainer;
 
+  /// No description provided for @listDatabasesFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot list databases: {error}'**
+  String listDatabasesFailed(String error);
+
   /// No description provided for @saved.
   ///
   /// In en, this message translates to:

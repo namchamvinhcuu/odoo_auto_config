@@ -243,9 +243,10 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
         RegExp(r'http_port\s*=\s*\d+'),
         'http_port = $httpPort',
       );
-      content = content.replaceFirst(
-        RegExp(r'longpolling_port\s*=\s*\d+'),
-        'longpolling_port = $lpPort',
+      // Keep whichever key the conf already uses (gevent_port on Odoo 20+).
+      content = content.replaceFirstMapped(
+        RegExp(r'(longpolling_port|gevent_port)\s*=\s*\d+'),
+        (m) => '${m.group(1)} = $lpPort',
       );
       await confFile.writeAsString(content);
     } catch (_) {}

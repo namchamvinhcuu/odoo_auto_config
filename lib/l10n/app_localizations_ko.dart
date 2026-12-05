@@ -1514,6 +1514,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get noPostgresContainer => '실행 중인 PostgreSQL Docker 컨테이너 없음';
 
   @override
+  String listDatabasesFailed(String error) {
+    return '데이터베이스 목록을 가져올 수 없음: $error';
+  }
+
+  @override
   String get saved => '저장됨';
 
   @override

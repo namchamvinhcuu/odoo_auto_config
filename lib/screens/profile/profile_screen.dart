@@ -4,6 +4,7 @@ import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/models/profile.dart';
 import 'package:odoo_auto_config/providers/profile_provider.dart';
+import 'package:odoo_auto_config/providers/venv_provider.dart';
 import 'profile_dialog.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -117,7 +118,10 @@ class ProfileScreen extends ConsumerWidget {
 
   Future<void> _createOrEdit(BuildContext context, WidgetRef ref,
       {Profile? existing}) async {
-    final venvs = ref.read(profileProvider).valueOrNull?.venvs ?? [];
+    // venvProvider is the source of truth for registered venvs (profileProvider
+    // only snapshots them at startup, so a venv registered later was missing).
+    final venvs = (await ref.read(venvProvider.future)).registeredVenvs;
+    if (!context.mounted) return;
     final result = await AppDialog.show<Profile>(
       context: context,
       builder: (ctx) => ProfileDialog(

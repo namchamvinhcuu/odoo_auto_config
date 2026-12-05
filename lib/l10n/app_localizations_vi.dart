@@ -1541,6 +1541,11 @@ class AppLocalizationsVi extends AppLocalizations {
       'Không có PostgreSQL Docker container đang chạy';
 
   @override
+  String listDatabasesFailed(String error) {
+    return 'Không đọc được danh sách database: $error';
+  }
+
+  @override
   String get saved => 'Đã lưu';
 
   @override

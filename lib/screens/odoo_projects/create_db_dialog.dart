@@ -12,6 +12,9 @@ class CreateDbDialog extends StatefulWidget {
   final String? odooBinPath;
   final String? confPath;
   final String dbUser;
+
+  /// `db_port` from odoo.conf — selects the matching Postgres container.
+  final int? dbPort;
   final String projectPath;
   final void Function(String dbName) onCreated;
 
@@ -22,6 +25,7 @@ class CreateDbDialog extends StatefulWidget {
     this.odooBinPath,
     this.confPath,
     required this.dbUser,
+    this.dbPort,
     required this.projectPath,
     required this.onCreated,
   });
@@ -67,14 +71,10 @@ class _CreateDbDialogState extends State<CreateDbDialog> {
       // Step 1: Create PostgreSQL database via Docker
       log('[+] Creating PostgreSQL database "$dbName"...');
       final servers = await PostgresService.detectServers();
-      final dockerServer = servers
-          .where((s) =>
-              s.source == PgServerSource.docker &&
-              s.containerRunning == true &&
-              s.containerName != null)
-          .toList();
+      final dockerServer = PostgresService.pickRunningDockerServer(servers,
+          preferPort: widget.dbPort);
 
-      if (dockerServer.isEmpty) {
+      if (dockerServer == null) {
         if (!mounted) return;
         log('[ERROR] ${context.l10n.noPostgresContainer}');
         setState(() => _creating = false);
@@ -82,7 +82,7 @@ class _CreateDbDialogState extends State<CreateDbDialog> {
         return;
       }
 
-      final container = dockerServer.first.containerName!;
+      final container = dockerServer.containerName!;
       final docker = await PlatformService.dockerPath;
 
       final createResult = await Process.run(

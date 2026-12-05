@@ -88,7 +88,8 @@ class _ImportProjectDialogState extends State<ImportProjectDialog> {
         final httpMatch =
             RegExp(r'http_port\s*=\s*(\d+)').firstMatch(content);
         final lpMatch =
-            RegExp(r'longpolling_port\s*=\s*(\d+)').firstMatch(content);
+            RegExp(r'(?:longpolling_port|gevent_port)\s*=\s*(\d+)')
+                .firstMatch(content);
 
         setState(() {
           if (httpMatch != null) {

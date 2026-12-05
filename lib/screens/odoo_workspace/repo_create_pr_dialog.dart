@@ -6,6 +6,7 @@ import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/screens/home_screen.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
+import 'package:odoo_auto_config/services/git_token_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'repo_commit_dialog.dart';
@@ -73,9 +74,8 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
     }
     if (scriptPath == null) return null;
     final content = await File(scriptPath).readAsString();
-    final match = RegExp(r'TOKEN\s*=\s*"([^"]*)"').firstMatch(content);
-    final token = match?.group(1) ?? '';
-    return token.isEmpty ? null : token;
+    // Literal token (old scripts) or GITHUB_TOKEN from ~/.secrets/github.env.
+    return GitTokenService.resolveScriptToken(content);
   }
 
   Future<void> _checkGh() async {

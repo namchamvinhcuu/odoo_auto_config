@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
+import 'package:odoo_auto_config/services/github_api.dart';
+import 'package:odoo_auto_config/services/git_token_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 
 // ── Publish Modules Dialog ──
@@ -220,23 +222,12 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
         _gitOrg = orgMatch?.group(1) ?? '';
       }
 
-      // Read token from git accounts
+      // Token: script literal / ~/.secrets/github.env, else default git account
       final settings = await StorageService.loadSettings();
       if (scriptFile != null) {
         final content = await scriptFile.readAsString();
-        final tokenMatch =
-            RegExp(r'TOKEN\s*=\s*"([^"]*)"').firstMatch(content);
-        final scriptToken = tokenMatch?.group(1) ?? '';
-        // Match token to account, or use script token directly
-        final accounts = (settings['gitAccounts'] as List?)
-                ?.map((e) => Map<String, dynamic>.from(e as Map))
-                .toList() ??
-            [];
-        final matchedAccount = accounts
-            .where((a) => a['token'] == scriptToken)
-            .firstOrNull;
-        _gitToken = matchedAccount?['token']?.toString() ??
-            scriptToken;
+        // Literal token (old scripts) or GITHUB_TOKEN from ~/.secrets/github.env.
+        _gitToken = await GitTokenService.resolveScriptToken(content) ?? '';
       }
       if (_gitToken.isEmpty) {
         // Fallback: use default account token
@@ -357,28 +348,14 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
 
       // 3. Create GitHub repo via API
       try {
-        final result = await Process.run(
-          'curl',
-          [
-            '-s',
-            '-w', r'\n%{http_code}',
-            '-X', 'POST',
-            '-H', 'Authorization: token $_gitToken',
-            '-H', 'Accept: application/vnd.github.v3+json',
-            '-d', jsonEncode({
-              'name': name,
-              'private': true,
-              'auto_init': false,
-            }),
-            'https://api.github.com/orgs/$_gitOrg/repos',
-          ],
-          runInShell: true,
+        // dart:io, not a curl child process: the token must not be in argv.
+        final result = await GitHubApi.createOrgRepo(
+          token: _gitToken,
+          org: _gitOrg,
+          name: name,
         );
-
-        final output = (result.stdout as String).trimRight();
-        final lines = output.split('\n');
-        final httpCode = lines.last.trim();
-        final body = lines.sublist(0, lines.length - 1).join('\n');
+        final httpCode = '${result.status}';
+        final body = result.body;
 
         if (httpCode != '201') {
           // Check if repo already exists (422)
@@ -399,49 +376,66 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
         }
 
         // 4. git init + add + commit + remote + push
-        final commands = [
-          ['git', 'init'],
-          ['git', 'add', '-A'],
-          ['git', 'commit', '-m', 'Initial commit'],
-          [
-            'git',
-            'remote',
-            'add',
-            'origin',
-            'https://$_gitToken@github.com/$_gitOrg/$name.git',
-          ],
-          ['git', 'branch', '-M', 'main'],
-          ['git', 'push', '-u', 'origin', 'main'],
+        // The token never goes into the remote URL (it would be stored in
+        // .git/config and printed in the log below) nor into argv: only the
+        // `push` gets it, through its environment (GitTokenService.authEnv).
+        // `label` is what is logged.
+        final remoteUrl = 'https://github.com/$_gitOrg/$name.git';
+        final commands = <({String label, List<String> args, bool auth})>[
+          (label: 'git init', args: ['init'], auth: false),
+          (label: 'git add -A', args: ['add', '-A'], auth: false),
+          (
+            label: "git commit -m 'Initial commit'",
+            args: ['commit', '-m', 'Initial commit'],
+            auth: false,
+          ),
+          (
+            label: 'git remote add origin $remoteUrl',
+            args: ['remote', 'add', 'origin', remoteUrl],
+            auth: false,
+          ),
+          (
+            label: 'git branch -M main',
+            args: ['branch', '-M', 'main'],
+            auth: false,
+          ),
+          (
+            label: 'git push -u origin main',
+            args: ['push', '-u', 'origin', 'main'],
+            auth: true,
+          ),
         ];
 
         var success = true;
         for (final cmd in commands) {
-          final r = await runGit(cmd.sublist(1), workingDir: modulePath);
+          final r = await runGit(
+            cmd.args,
+            workingDir: modulePath,
+            environment: cmd.auth ? GitTokenService.authEnv(_gitToken) : null,
+          );
           if (r.exitCode != 0) {
-            final stderr = (r.stderr as String).trimRight();
+            final stderr =
+                (r.stderr as String).replaceAll(_gitToken, '***').trimRight();
             // remote add fails if already exists — skip
-            if (cmd[1] == 'remote' && stderr.contains('already exists')) {
+            if (cmd.args.first == 'remote' &&
+                stderr.contains('already exists')) {
               _addLog('  [!] Remote origin already exists, updating...',
                   color: Colors.orange);
+              // Also scrubs a token an older version embedded in this URL.
               await runGit(
-                [
-                  'remote',
-                  'set-url',
-                  'origin',
-                  'https://$_gitToken@github.com/$_gitOrg/$name.git',
-                ],
+                ['remote', 'set-url', 'origin', remoteUrl],
                 workingDir: modulePath,
               );
               continue;
             }
-            _addLog('  [\u2717] ${cmd.join(' ')}', color: Colors.red);
+            _addLog('  [\u2717] ${cmd.label}', color: Colors.red);
             if (stderr.isNotEmpty) {
               _addLog('      $stderr', color: Colors.red);
             }
             success = false;
             break;
           } else {
-            _addLog('  [\u2713] ${cmd.join(' ')}', color: Colors.green);
+            _addLog('  [\u2713] ${cmd.label}', color: Colors.green);
           }
         }
 

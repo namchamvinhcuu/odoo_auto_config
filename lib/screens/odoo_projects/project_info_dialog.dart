@@ -54,11 +54,11 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
   String? _odooBinPath;
   String? _confPath;
   String _dbUser = 'odoo';
+  int? _dbPort; // db_port from odoo.conf — picks which Postgres container to query
+  String? _dbLoadError; // last psql failure while listing databases
+  late final Future<void> _pathsReady;
   bool _editing = false;
   String? _gitScriptPath;
-  List<Map<String, dynamic>> _gitAccounts = [];
-  Map<String, dynamic>? _selectedGitAccount;
-  String _currentScriptToken = '';
 
   @override
   void initState() {
@@ -71,8 +71,8 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
     _dbNameController.text = proj.name
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9_]'), '_');
-    _detectPaths();
-    _loadDatabases();
+    _pathsReady = _detectPaths();
+    _loadDatabases(); // waits for _pathsReady before querying Postgres
     _loadGitConfig(proj.path);
   }
 
@@ -96,27 +96,13 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
       _gitScriptPath = shPath;
     }
 
-    // Load git accounts from settings
-    final settings = await StorageService.loadSettings();
-    final accounts = (settings['gitAccounts'] as List?)
-            ?.map((e) => Map<String, dynamic>.from(e as Map))
-            .toList() ??
-        [];
-    _gitAccounts = accounts;
-
     if (_gitScriptPath == null) {
       if (mounted) setState(() {});
       return;
     }
 
     final content = await File(_gitScriptPath!).readAsString();
-    final tokenMatch = RegExp(r'TOKEN\s*=\s*"([^"]*)"').firstMatch(content);
     final orgMatch = RegExp(r'ORG_NAME\s*=\s*"([^"]*)"').firstMatch(content);
-    _currentScriptToken = tokenMatch?.group(1) ?? '';
-
-    // Match token to account
-    _selectedGitAccount = accounts.where(
-        (a) => a['token'] == _currentScriptToken).firstOrNull;
 
     if (mounted) {
       setState(() {
@@ -140,6 +126,9 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
           final content = await File(candidate).readAsString();
           final userMatch = RegExp(r'^db_user\s*=\s*(.+)$', multiLine: true).firstMatch(content);
           if (userMatch != null) _dbUser = userMatch.group(1)!.trim();
+          final portMatch = RegExp(r'^db_port\s*=\s*(\d+)', multiLine: true)
+              .firstMatch(content);
+          if (portMatch != null) _dbPort = int.tryParse(portMatch.group(1)!);
         } catch (_) {}
         break;
       }
@@ -158,17 +147,16 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
       await widget.loadDatabasesOverride!();
       return;
     }
+    _dbLoadError = null;
+    // db_user / db_port come from odoo.conf, parsed by _detectPaths.
+    await _pathsReady.catchError((_) {});
     try {
       final servers = await PostgresService.detectServers();
-      final dockerServer = servers
-          .where((s) =>
-              s.source == PgServerSource.docker &&
-              s.containerRunning == true &&
-              s.containerName != null)
-          .toList();
-      if (dockerServer.isEmpty) return;
+      final dockerServer = PostgresService.pickRunningDockerServer(servers,
+          preferPort: _dbPort);
+      if (dockerServer == null) return;
 
-      final container = dockerServer.first.containerName!;
+      final container = dockerServer.containerName!;
       final docker = await PlatformService.dockerPath;
       final result = await Process.run(
         docker,
@@ -185,8 +173,14 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
               .where((l) => l.isNotEmpty)
               .toList();
         });
+      } else if (result.exitCode != 0) {
+        // Container is up but psql failed (e.g. role does not exist): say so
+        // instead of the misleading "no container running".
+        _dbLoadError = '$container: ${result.stderr.toString().trim()}';
       }
-    } catch (_) {}
+    } catch (e) {
+      _dbLoadError = e.toString();
+    }
   }
 
   void _showCreateDbDialog() {
@@ -198,6 +192,7 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
         odooBinPath: _odooBinPath,
         confPath: _confPath,
         dbUser: _dbUser,
+        dbPort: _dbPort,
         projectPath: widget.project.path,
         onCreated: (dbName) {
           setState(() => _dbNameController.text = dbName);
@@ -215,8 +210,12 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
     }
     if (_databases == null || _databases!.isEmpty) {
       if (mounted) {
+        final error = _dbLoadError;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.noPostgresContainer)),
+          SnackBar(
+              content: Text(error == null
+                  ? context.l10n.noPostgresContainer
+                  : context.l10n.listDatabasesFailed(error))),
         );
       }
       return;
@@ -291,13 +290,7 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
       final file = File(_gitScriptPath!);
       if (await file.exists()) {
         var content = await file.readAsString();
-        final newToken = (_selectedGitAccount?['token'] ?? '').toString();
         final newOrg = _gitOrgController.text.trim();
-        if (newToken.isNotEmpty) {
-          content = content.replaceFirstMapped(
-              RegExp(r'(TOKEN\s*=\s*)"[^"]*"'),
-              (m) => '${m[1]}"$newToken"');
-        }
         if (newOrg.isNotEmpty) {
           content = content.replaceFirstMapped(
               RegExp(r'(ORG_NAME\s*=\s*)"[^"]*"'),
@@ -510,33 +503,6 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
           const SizedBox(height: AppSpacing.sm),
           Text(context.l10n.gitRepositoriesSection,
               style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: AppSpacing.md),
-          if (_gitAccounts.isNotEmpty)
-            DropdownButtonFormField<String>(
-              initialValue: _selectedGitAccount?['name'] as String?,
-              decoration: const InputDecoration(
-                labelText: 'Git Account',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              items: _gitAccounts.map<DropdownMenuItem<String>>((a) {
-                final name = (a['name'] ?? '').toString();
-                return DropdownMenuItem<String>(
-                  value: name,
-                  child: Text(name),
-                );
-              }).toList(),
-              onChanged: (v) {
-                setState(() {
-                  _selectedGitAccount = _gitAccounts
-                      .where((a) => a['name'] == v)
-                      .firstOrNull;
-                });
-              },
-            )
-          else
-            Text(context.l10n.noGitAccountsConfigured,
-                style: TextStyle(color: Colors.grey.shade500, fontSize: AppFontSize.md)),
           const SizedBox(height: AppSpacing.md),
           TextField(
             controller: _gitOrgController,

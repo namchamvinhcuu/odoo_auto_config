@@ -508,6 +508,8 @@
   "dbFailed": "Tạo database thất bại: {error}",
   "@dbFailed": { "placeholders": { "error": { "type": "String" } } },
   "noPostgresContainer": "Không có PostgreSQL Docker container đang chạy",
+  "listDatabasesFailed": "Không đọc được danh sách database: {error}",
+  "@listDatabasesFailed": { "placeholders": { "error": { "type": "String" } } },
 
   "saved": "Đã lưu",
   "gitSettingsTitle": "Cấu hình GitHub",

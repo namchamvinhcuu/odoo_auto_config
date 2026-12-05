@@ -508,6 +508,8 @@
   "dbFailed": "데이터베이스 생성 실패: {error}",
   "@dbFailed": { "placeholders": { "error": { "type": "String" } } },
   "noPostgresContainer": "실행 중인 PostgreSQL Docker 컨테이너 없음",
+  "listDatabasesFailed": "데이터베이스 목록을 가져올 수 없음: {error}",
+  "@listDatabasesFailed": { "placeholders": { "error": { "type": "String" } } },
 
   "saved": "저장됨",
   "gitSettingsTitle": "GitHub 설정",
