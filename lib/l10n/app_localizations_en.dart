@@ -1552,6 +1552,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noPostgresContainer => 'No PostgreSQL Docker container running';
 
   @override
+  String listDatabasesFailed(String error) {
+    return 'Cannot list databases: $error';
+  }
+
+  @override
   String get saved => 'Saved';
 
   @override

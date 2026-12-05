@@ -8,6 +8,7 @@ import 'package:odoo_auto_config/models/folder_structure_config.dart';
 import 'package:odoo_auto_config/models/profile.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/services/folder_structure_service.dart';
+import 'package:odoo_auto_config/services/git_token_service.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
@@ -34,8 +35,6 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
   List<Profile> _profiles = [];
   Profile? _selectedProfile;
   String _baseDir = '';
-  List<Map<String, dynamic>> _gitAccounts = [];
-  Map<String, dynamic>? _selectedGitAccount;
   bool _loading = true;
   bool _creating = false;
   bool _done = false;
@@ -52,16 +51,6 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
     setState(() => _loading = true);
     final profilesJson = await StorageService.loadProfiles();
     final projectsJson = await StorageService.loadProjects();
-    final settings = await StorageService.loadSettings();
-    final accounts = (settings['gitAccounts'] as List?)
-            ?.map((e) => Map<String, dynamic>.from(e as Map))
-            .toList() ??
-        [];
-    final defaultName = (settings['defaultGitAccount'] ?? '').toString();
-    _gitAccounts = accounts;
-    _selectedGitAccount = accounts.where((a) => a['name'] == defaultName).firstOrNull
-        ?? (accounts.isNotEmpty ? accounts.first : null);
-
     // Find max port across all projects
     int maxPort = 8068;
     for (final pr in projectsJson) {
@@ -151,6 +140,7 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
           longpollingPort: lpPort,
           projectPath: projectPath,
           filestorePath: filestorePath,
+          odooVersion: profile.odooVersion,
           dbHost: profile.dbHost,
           dbPort: profile.dbPort,
           dbUser: profile.dbUser,
@@ -208,18 +198,23 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
 
       // Create git-repositories script (platform-specific)
       final gitOrg = _gitOrgController.text.trim();
-      final gitToken = (_selectedGitAccount?['token'] ?? '').toString();
       if (Platform.isWindows) {
         final scriptPath = p.join(projectPath, 'git-repositories.ps1');
-        await File(scriptPath).writeAsString(
-            OdooTemplates.gitRepositoriesPs1(token: gitToken, org: gitOrg));
+        await File(scriptPath)
+            .writeAsString(OdooTemplates.gitRepositoriesPs1(org: gitOrg));
         setState(() => _logs.add('[+] Written: $scriptPath'));
       } else {
         final scriptPath = p.join(projectPath, 'git-repositories.sh');
-        await File(scriptPath).writeAsString(
-            OdooTemplates.gitRepositoriesSh(token: gitToken, org: gitOrg));
+        await File(scriptPath)
+            .writeAsString(OdooTemplates.gitRepositoriesSh(org: gitOrg));
         await Process.run('chmod', ['+x', scriptPath], runInShell: true);
         setState(() => _logs.add('[+] Written: $scriptPath'));
+      }
+      // The script reads GITHUB_TOKEN from this file; the app never writes it.
+      if (!File(GitTokenService.envFilePath).existsSync()) {
+        setState(() => _logs.add(
+            '[!] ${GitTokenService.envFilePath} not found - create it with '
+            'GITHUB_TOKEN=<token> so git-repositories can access GitHub'));
       }
 
       // Create empty ignore_repos.txt
@@ -521,32 +516,7 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
                       ],
                       const SizedBox(height: AppSpacing.md),
 
-                      // Git Account + Organization
-                      if (_gitAccounts.isNotEmpty) ...[
-                        DropdownButtonFormField<String>(
-                          initialValue: _selectedGitAccount?['name'] as String?,
-                          decoration: const InputDecoration(
-                            labelText: 'Git Account',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          items: _gitAccounts.map<DropdownMenuItem<String>>((a) {
-                            final name = (a['name'] ?? '').toString();
-                            return DropdownMenuItem<String>(
-                              value: name,
-                              child: Text(name),
-                            );
-                          }).toList(),
-                          onChanged: (v) {
-                            setState(() {
-                              _selectedGitAccount = _gitAccounts
-                                  .where((a) => a['name'] == v)
-                                  .firstOrNull;
-                            });
-                          },
-                        ),
-                        const SizedBox(height: AppSpacing.md),
-                      ],
+                      // Organization (token comes from ~/.secrets/github.env)
                       TextField(
                         controller: _gitOrgController,
                         decoration: InputDecoration(

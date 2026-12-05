@@ -198,6 +198,27 @@ class PostgresService {
 
   static const _detectTimeout = Duration(seconds: 5);
 
+  /// Running Docker server to run `psql`/`createdb` in. Several Postgres
+  /// containers can run at once; the first one in `docker ps` order is not
+  /// necessarily the project's (its `db_user` role may not exist there), so a
+  /// container whose host port equals the project's `db_port` wins.
+  static PgServerInfo? pickRunningDockerServer(List<PgServerInfo> servers,
+      {int? preferPort}) {
+    final running = servers
+        .where((s) =>
+            s.source == PgServerSource.docker &&
+            s.containerRunning == true &&
+            s.containerName != null)
+        .toList();
+    if (running.isEmpty) return null;
+    if (preferPort != null) {
+      for (final s in running) {
+        if (s.port == preferPort) return s;
+      }
+    }
+    return running.first;
+  }
+
   static Future<List<PgServerInfo>> detectServers() async {
     final results = await Future.wait([
       _detectDockerServers().timeout(_detectTimeout, onTimeout: () => []),

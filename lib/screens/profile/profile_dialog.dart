@@ -35,7 +35,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
   bool _thirdPartyAddons = true;
   bool _configDir = true;
 
-  final _odooVersions = [14, 15, 16, 17, 18];
+  late final List<int> _odooVersions;
 
   @override
   void initState() {
@@ -53,6 +53,8 @@ class _ProfileDialogState extends State<ProfileDialog> {
     _odooBinPath = p?.odooBinPath ?? '';
     _odooSourcePath = p?.odooSourcePath ?? '';
     _odooVersion = p?.odooVersion ?? 17;
+    // A saved profile may carry a version outside the computed range.
+    _odooVersions = {...OdooVersions.supported, _odooVersion}.toList()..sort();
     _addons = p?.createAddons ?? true;
     _thirdPartyAddons = p?.createThirdPartyAddons ?? true;
     _configDir = p?.createConfigDir ?? true;

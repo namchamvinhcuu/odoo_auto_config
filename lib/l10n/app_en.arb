@@ -541,6 +541,8 @@
   "dbFailed": "Failed to create database: {error}",
   "@dbFailed": { "placeholders": { "error": { "type": "String" } } },
   "noPostgresContainer": "No PostgreSQL Docker container running",
+  "listDatabasesFailed": "Cannot list databases: {error}",
+  "@listDatabasesFailed": { "placeholders": { "error": { "type": "String" } } },
 
   "saved": "Saved",
   "gitSettingsTitle": "GitHub Configuration",

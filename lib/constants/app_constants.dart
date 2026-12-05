@@ -2,6 +2,36 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+/// Odoo versions the app can create profiles / clone source / scaffold for.
+/// The upper bound follows Odoo's yearly October release (17 = 2023,
+/// 18 = 2024, 19 = 2025, 20 = 2026 ...), so a new major shows up by itself.
+class OdooVersions {
+  static const int oldest = 14;
+
+  /// Floor for [latestFor] — guards against a wrong system clock.
+  static const int _knownLatest = 20;
+
+  static int latestFor(DateTime now) {
+    final byDate = now.year - (now.month >= 10 ? 2006 : 2007);
+    return byDate > _knownLatest ? byDate : _knownLatest;
+  }
+
+  /// First version whose odoo.conf takes `gevent_port`. Checked against
+  /// `odoo/tools/config.py` of every branch on GitHub (2026-12-05): 14-15 only
+  /// `longpolling_port`; 16-17 both (`longpolling_port` = deprecated alias that
+  /// logs a warning at every start); 18+ only `gevent_port` (the old key is
+  /// gone). So 16+ gets the new key, 14-15 keep the old one.
+  static const int geventPortSinceVersion = 16;
+
+  /// odoo.conf key that carries the gevent/websocket port for [version].
+  static String portKeyFor(int version) =>
+      version >= geventPortSinceVersion ? 'gevent_port' : 'longpolling_port';
+
+  static List<int> get supported => [
+        for (var v = oldest; v <= latestFor(DateTime.now()); v++) v,
+      ];
+}
+
 /// Spacing constants used throughout the app
 class AppSpacing {
   static const double xxs = 2;

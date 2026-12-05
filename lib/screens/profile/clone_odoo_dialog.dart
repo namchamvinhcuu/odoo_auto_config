@@ -35,7 +35,7 @@ class _CloneOdooDialogState extends State<CloneOdooDialog> {
   bool _cloned = false;
   final List<String> _logLines = [];
 
-  final _versions = [14, 15, 16, 17, 18];
+  final _versions = OdooVersions.supported;
 
   @override
   void initState() {
