@@ -10,6 +10,7 @@ import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/services/folder_structure_service.dart';
 import 'package:odoo_auto_config/services/git_token_service.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
+import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:odoo_auto_config/templates/odoo_templates.dart';
@@ -304,6 +305,20 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
             httpPort: ports.httpPort,
             longpollingPort: ports.lpPort,
           );
+          // The odoo.conf just generated still has the ports typed in the form.
+          try {
+            await OdooConfService.updatePorts(
+              proj.path,
+              httpPort: ports.httpPort!,
+              longpollingPort: ports.lpPort!,
+            );
+          } catch (e) {
+            debugPrint('[QuickCreateDialog] odoo.conf update failed for ${proj.path}: $e');
+            if (mounted) {
+              setState(() => _logs.add(
+                  '\x1B[0;31m[-] ${context.l10n.odooConfUpdateFailed(e.toString())}\x1B[0m'));
+            }
+          }
         }
         await StorageService.removeProject(proj.path);
         await StorageService.addProject(updated.toJson());
@@ -316,7 +331,7 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
         return;
       }
 
-      final domain = await NginxService.setupOdoo(
+      final (:domain, :warning) = await NginxService.setupOdoo(
         subdomain: result.subdomain,
         httpPort: proj.httpPort,
         longpollingPort: proj.longpollingPort,
@@ -328,6 +343,9 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
         setState(() {
           _createdProject = updated;
           _logs.add('\x1B[0;32m[+] Nginx setup: $domain\x1B[0m');
+          if (warning != null) {
+            _logs.add('\x1B[0;31m[-] ${context.l10n.nginxNotFullyApplied(warning)}\x1B[0m');
+          }
         });
       }
     } catch (e) {

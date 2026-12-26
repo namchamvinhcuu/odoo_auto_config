@@ -11,6 +11,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
 import 'package:path/path.dart' as p;
@@ -103,9 +104,17 @@ void main() {
       await writeFile('odoo.conf', '[options]\n');
 
       // Act
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+      addTearDown(() => debugPrint = originalDebugPrint);
       final config = await OdooLaunchConfigService.resolve(tempDir.path);
 
-      // Assert: không throw, dùng fallback.
+      // Assert: không throw, có log, dùng fallback.
+      expect(
+          logs.single,
+          allOf(contains(p.join(tempDir.path, '.vscode', 'launch.json')),
+              contains('FormatException')));
       expect(config.python, p.join(tempDir.path, 'venv', 'bin', 'python'));
       expect(config.odooBin, p.join(tempDir.path, 'odoo', 'odoo-bin'));
       expect(config.confPath, p.join(tempDir.path, 'odoo.conf'));
@@ -113,6 +122,44 @@ void main() {
           ['-c', p.join(tempDir.path, 'odoo.conf'), '--dev', 'xml']);
       expect(config.isRunnable, isTrue);
     });
+  });
+
+  group('OdooLaunchConfigService.resolve — launch.json có comment', () {
+    // Bug cũ: file mẫu của VSCode mở đầu bằng dòng `//`, jsonDecode ném lỗi và
+    // launch.json bị bỏ qua.
+    const lines = [
+      '// Use IntelliSense to learn about possible attributes.',
+      '{',
+      '\t// "version": "0.1.0",',
+      '  "configurations": [',
+      '    {',
+      '      //"python": "/old/python",',
+      '      "python": "//server/venv/python",',
+      '',
+      '      // https://code.visualstudio.com',
+      '      "args": [',
+      '        "-c", "dev.conf",',
+      '        // "--http-port", "1111",',
+      '        "--proxy=http://localhost:8099/a//b"',
+      '      ]',
+      '    }',
+      '  ]',
+      '}',
+      '// hết',
+    ];
+    for (final (name, eol) in [('LF', '\n'), ('CRLF', '\r\n')]) {
+      test('$name: bỏ dòng //, giữ // nằm trong chuỗi', () async {
+        await writeFile('.vscode/launch.json', lines.join(eol));
+        await writeFile('odoo.conf', 'http_port = 8069\n');
+
+        final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+        expect(config.python, '//server/venv/python');
+        expect(config.args,
+            ['-c', 'dev.conf', '--proxy=http://localhost:8099/a//b']);
+        expect(config.confPath, 'dev.conf');
+      });
+    }
   });
 
   group('OdooLaunchConfigService.resolve — không đủ điều kiện chạy', () {

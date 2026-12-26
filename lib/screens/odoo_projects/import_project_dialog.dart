@@ -1,10 +1,10 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 
@@ -76,12 +76,7 @@ class _ImportProjectDialogState extends State<ImportProjectDialog> {
   }
 
   Future<void> _autoDetectFromConf(String projectPath) async {
-    final confPaths = [
-      p.join(projectPath, 'odoo.conf'),
-      p.join(projectPath, 'config', 'odoo.conf'),
-    ];
-
-    for (final confPath in confPaths) {
+    for (final confPath in OdooLaunchConfigService.confCandidates(projectPath)) {
       final file = File(confPath);
       if (await file.exists()) {
         final content = await file.readAsString();

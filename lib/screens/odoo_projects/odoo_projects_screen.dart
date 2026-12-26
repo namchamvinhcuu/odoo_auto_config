@@ -7,6 +7,7 @@ import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
+import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:odoo_auto_config/widgets/nginx_setup_dialog.dart';
@@ -234,35 +235,79 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
     );
   }
 
-  Future<void> _updateOdooConf(String projectPath, int httpPort, int lpPort) async {
-    final confFile = File(p.join(projectPath, 'odoo.conf'));
-    if (!await confFile.exists()) return;
-    try {
-      var content = await confFile.readAsString();
-      content = content.replaceFirst(
-        RegExp(r'http_port\s*=\s*\d+'),
-        'http_port = $httpPort',
-      );
-      // Keep whichever key the conf already uses (gevent_port on Odoo 20+).
-      content = content.replaceFirstMapped(
-        RegExp(r'(longpolling_port|gevent_port)\s*=\s*\d+'),
-        (m) => '${m.group(1)} = $lpPort',
-      );
-      await confFile.writeAsString(content);
-    } catch (_) {}
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
+    );
   }
 
-  Future<void> _updateNginxConf(String subdomain, int httpPort, int lpPort) async {
+  /// Writes the ports of [proj] into its odoo.conf. Only a port that changed is
+  /// worth a warning. Returns false when the server will not use the new ports.
+  Future<bool> _updateOdooConf(ProjectInfo proj,
+      {required bool httpChanged, required bool lpChanged}) async {
     try {
-      await NginxService.setupOdoo(
+      final found = await OdooConfService.updatePorts(
+        proj.path,
+        httpPort: proj.httpPort,
+        longpollingPort: proj.longpollingPort,
+      );
+      if (found == null) return true;
+      final launchHttp = found.launchHttpPort;
+      final launchLp = found.launchLongpollingPort;
+      final fixedPorts = [
+        if (httpChanged && launchHttp != null && launchHttp != proj.httpPort)
+          launchHttp,
+        if (lpChanged && launchLp != null && launchLp != proj.longpollingPort)
+          launchLp,
+      ];
+      for (final port in fixedPorts) {
+        debugPrint('[OdooProjectsScreen] launch.json of ${proj.path} fixes a port to $port');
+        if (mounted) _showError(context.l10n.odooPortFixedByLaunchJson(port));
+      }
+      final outside = found.outsideConf;
+      if (outside != null) {
+        debugPrint('[OdooProjectsScreen] odoo.conf outside ${proj.path} not edited: $outside');
+        if (mounted) _showError(context.l10n.odooConfOutsideProject(outside));
+        return false;
+      }
+      final missing = [
+        if (!found.http && httpChanged) 'http_port',
+        if (!found.longpolling && lpChanged) 'longpolling_port / gevent_port',
+      ];
+      if (missing.isEmpty) return fixedPorts.isEmpty;
+      debugPrint('[OdooProjectsScreen] odoo.conf of ${proj.path} has no line for: $missing');
+      if (mounted) _showError(context.l10n.odooConfPortLineMissing(missing.join(', ')));
+    } catch (e) {
+      debugPrint('[OdooProjectsScreen] odoo.conf update failed for ${proj.path}: $e');
+      if (mounted) _showError(context.l10n.odooConfUpdateFailed(e.toString()));
+    }
+    return false;
+  }
+
+  /// Returns whether nginx now serves the new ports.
+  Future<bool> _updateNginxConf(String subdomain, int httpPort, int lpPort) async {
+    try {
+      final result = await NginxService.setupOdoo(
         subdomain: subdomain,
         httpPort: httpPort,
         longpollingPort: lpPort,
       );
-    } catch (_) {}
+      final warning = result.warning;
+      if (warning != null && mounted) {
+        _showError(context.l10n.nginxNotFullyApplied(warning));
+      }
+      return warning == null;
+    } catch (e) {
+      debugPrint('[OdooProjectsScreen] nginx conf update failed for $subdomain: $e');
+      if (mounted) _showError(context.l10n.nginxFailed(e.toString()));
+      return false;
+    }
   }
 
   Future<void> _setupNginx(ProjectInfo proj) async {
+    // Read before any await: switching tabs disposes this screen, and `ref`
+    // must not be used after that, yet the project still has to be saved.
+    final notifier = ref.read(odooProjectsProvider.notifier);
     final nginx = await NginxService.loadSettings();
     final suffix = (nginx['domainSuffix'] ?? '').toString();
     if (suffix.isEmpty || (nginx['confDir'] ?? '').toString().isEmpty) {
@@ -297,15 +342,20 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
             httpPort: ports.httpPort,
             longpollingPort: ports.lpPort,
           );
-          await _updateOdooConf(proj.path, ports.httpPort!, ports.lpPort!);
+          await _updateOdooConf(
+            updated,
+            httpChanged: updated.httpPort != proj.httpPort,
+            lpChanged: updated.longpollingPort != proj.longpollingPort,
+          );
         }
-        await ref.read(odooProjectsProvider.notifier).updateProject(proj, updated);
+        await notifier.updateProject(proj, updated);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(context.l10n.nginxLinked('${result.subdomain}$dotSuffix'))),
           );
         }
       } catch (e) {
+        debugPrint('[OdooProjectsScreen] nginx link failed for ${proj.path}: $e');
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -319,19 +369,23 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
     }
 
     try {
-      final domain = await NginxService.setupOdoo(
+      final (:domain, :warning) = await NginxService.setupOdoo(
         subdomain: result.subdomain,
         httpPort: proj.httpPort,
         longpollingPort: proj.longpollingPort,
       );
       final updated = proj.copyWith(nginxSubdomain: () => result.subdomain);
-      await ref.read(odooProjectsProvider.notifier).updateProject(proj, updated);
-      if (mounted) {
+      await notifier.updateProject(proj, updated);
+      if (!mounted) return;
+      if (warning != null) {
+        _showError(context.l10n.nginxNotFullyApplied(warning));
+      } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(context.l10n.nginxSetupSuccess(domain))),
         );
       }
     } catch (e) {
+      debugPrint('[OdooProjectsScreen] nginx setup failed for ${proj.path}: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -344,6 +398,7 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
   }
 
   Future<void> _removeNginx(ProjectInfo proj) async {
+    final notifier = ref.read(odooProjectsProvider.notifier); // see _setupNginx
     final subdomain = NginxService.sanitizeSubdomain(proj.name);
     final confirmed = await AppDialog.show<bool>(
       context: context,
@@ -370,11 +425,14 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
       final suffix = (nginx['domainSuffix'] ?? '').toString();
       final dotSuffix = suffix.startsWith('.') ? suffix : '.$suffix';
       final sub = proj.nginxSubdomain ?? subdomain;
-      await NginxService.removeNginx(sub);
+      final warning = await NginxService.removeNginx(sub);
       // Clear subdomain from project
       final updated = proj.copyWith(nginxSubdomain: () => null);
-      await ref.read(odooProjectsProvider.notifier).updateProject(proj, updated);
-      if (mounted) {
+      await notifier.updateProject(proj, updated);
+      if (!mounted) return;
+      if (warning != null) {
+        _showError(context.l10n.nginxNotFullyApplied(warning));
+      } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
               content: Text(
@@ -382,6 +440,7 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
         );
       }
     } catch (e) {
+      debugPrint('[OdooProjectsScreen] nginx removal failed for ${proj.path}: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -398,6 +457,7 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
   }
 
   Future<void> _remove(ProjectInfo project) async {
+    final notifier = ref.read(odooProjectsProvider.notifier); // see _setupNginx
     bool deleteFiles = false;
 
     final confirmed = await AppDialog.show<bool>(
@@ -473,7 +533,12 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
           }
         }
       }
-      await ref.read(odooProjectsProvider.notifier).deleteProject(project);
+      final (:warning, :error) = await notifier.deleteProject(project);
+      if (!mounted) return;
+      if (error != null) _showError(context.l10n.nginxFailed(error));
+      if (warning != null) {
+        _showError(context.l10n.nginxNotFullyApplied(warning));
+      }
     }
   }
 
@@ -520,43 +585,71 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
     final domain = proj.hasNginx ? '${proj.nginxSubdomain}$dotSuffix' : null;
 
     if (!mounted) return;
+    // The dialog stays open after a save, so every later action must start from
+    // the last saved project, not from the one the dialog was opened with.
+    var current = proj;
+    // Port changes not fully applied yet: the next save retries them even when
+    // it does not change the ports again.
+    var httpPending = false;
+    var lpPending = false;
+    final notifier = ref.read(odooProjectsProvider.notifier);
     AppDialog.show(
       context: context,
-      builder: (ctx) => ProjectInfoDialog(
-        project: proj,
-        domain: domain,
-        domainSuffix: dotSuffix,
-        onDbChanged: (dbName) async {
-          final updated = proj.copyWith(dbName: () => dbName);
-          await ref.read(odooProjectsProvider.notifier).updateProject(proj, updated);
-        },
-        onSaved: (updated) async {
-          final full = updated.copyWith(
-            nginxSubdomain: proj.nginxSubdomain != null
-                ? () => proj.nginxSubdomain
-                : null,
-            favourite: proj.favourite,
-            dbName: proj.dbName != null ? () => proj.dbName : null,
-          );
-
-          await ref.read(odooProjectsProvider.notifier).updateProject(proj, full);
-
-          if (proj.httpPort != updated.httpPort ||
-              proj.longpollingPort != updated.longpollingPort) {
-            await _updateOdooConf(updated.path, updated.httpPort, updated.longpollingPort);
-            if (proj.hasNginx) {
-              await _updateNginxConf(proj.nginxSubdomain!, updated.httpPort, updated.longpollingPort);
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => ProjectInfoDialog(
+          project: current,
+          domain: domain,
+          domainSuffix: dotSuffix,
+          onDbChanged: (dbName) async {
+            final old = current;
+            current = old.copyWith(dbName: () => dbName);
+            await notifier.updateProject(old, current);
+          },
+          onSaved: (updated) async {
+            final old = current;
+            final next = updated.copyWith(
+              nginxSubdomain: old.nginxSubdomain != null
+                  ? () => old.nginxSubdomain
+                  : null,
+              favourite: old.favourite,
+              dbName: old.dbName != null ? () => old.dbName : null,
+            );
+            current = next;
+            try {
+              await notifier.updateProject(old, next);
+            } catch (e) {
+              if (identical(current, next)) current = old;
+              debugPrint('[OdooProjectsScreen] saving ${old.path} failed: $e');
+              if (mounted) _showError(e.toString());
+              rethrow;
             }
-          }
-        },
-        onNginxSetup: (p) async {
-          Navigator.pop(ctx);
-          await _setupNginx(p);
-        },
-        onNginxRemove: (p) async {
-          Navigator.pop(ctx);
-          await _removeNginx(p);
-        },
+
+            final httpChanged =
+                httpPending || old.httpPort != next.httpPort;
+            final lpChanged =
+                lpPending || old.longpollingPort != next.longpollingPort;
+            if (httpChanged || lpChanged) {
+              httpPending = lpPending = false;
+              final confOk = await _updateOdooConf(next,
+                  httpChanged: httpChanged, lpChanged: lpChanged);
+              final nginxOk = !next.hasNginx ||
+                  await _updateNginxConf(next.nginxSubdomain!, next.httpPort, next.longpollingPort);
+              if (!confOk || !nginxOk) {
+                httpPending |= httpChanged;
+                lpPending |= lpChanged;
+              }
+            }
+            if (ctx.mounted) setDialogState(() {});
+          },
+          onNginxSetup: (_) async {
+            Navigator.pop(ctx);
+            await _setupNginx(current);
+          },
+          onNginxRemove: (_) async {
+            Navigator.pop(ctx);
+            await _removeNginx(current);
+          },
+        ),
       ),
     );
   }

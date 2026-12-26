@@ -222,12 +222,20 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
     await reload();
   }
 
-  Future<void> deleteWorkspace(WorkspaceInfo workspace,
+  /// The workspace is removed even when its nginx cleanup fails: [warning] when
+  /// the cleanup was only partly applied, [error] when it did not happen.
+  Future<({String? warning, String? error})> deleteWorkspace(
+      WorkspaceInfo workspace,
       {bool deleteFiles = false}) async {
+    String? warning;
+    String? error;
     if (workspace.hasNginx) {
       try {
-        await NginxService.removeNginx(workspace.nginxSubdomain!);
-      } catch (_) {}
+        warning = await NginxService.removeNginx(workspace.nginxSubdomain!);
+      } catch (e) {
+        debugPrint('[OtherProjectsProvider] nginx cleanup failed for ${workspace.path}: $e');
+        error = e.toString();
+      }
     }
     if (deleteFiles) {
       try {
@@ -237,6 +245,7 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
     }
     await StorageService.removeWorkspace(workspace.path);
     await reload();
+    return (warning: warning, error: error);
   }
 
   Future<void> toggleFavourite(WorkspaceInfo workspace) async {
