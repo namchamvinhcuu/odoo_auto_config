@@ -229,8 +229,10 @@ class NginxService {
         }
       } else {
         // macOS / Linux
+        // -iTCP, not -i: -sTCP:LISTEN does not filter UDP, so an outgoing
+        // QUIC socket to a remote :443 would be reported as a conflict.
         final result = await Process.run(
-            'lsof', ['-i', ':$port', '-sTCP:LISTEN', '-t'],
+            'lsof', ['-iTCP:$port', '-sTCP:LISTEN', '-t'],
             runInShell: true);
         if (result.exitCode == 0 && result.stdout.toString().trim().isNotEmpty) {
           final pid =
@@ -531,7 +533,8 @@ class NginxService {
     if (nginx['confDir'] == null ||
         nginx['domainSuffix'] == null ||
         nginx['containerName'] == null ||
-        (nginx['confDir'] as String).isEmpty) {
+        (nginx['confDir'] as String).isEmpty ||
+        (nginx['domainSuffix'] as String).trim().isEmpty) {
       throw Exception('Nginx settings not configured');
     }
   }
