@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/models/command_result.dart';
 import 'package:odoo_auto_config/templates/nginx_templates.dart';
@@ -459,7 +460,16 @@ class NginxService {
 
   // ── Setup ──
 
-  static Future<String> setupOdoo({
+  /// Test-only seam: the hosts edit needs admin rights and the reload needs a
+  /// real container.
+  @visibleForTesting
+  static Future<CommandResult> Function(String executable, List<String> args)
+      runCommand = CommandRunner.run;
+
+  /// Throws when the conf cannot be written. When the conf is written but the
+  /// hosts edit or the nginx reload fails, [warning] says what failed: the conf
+  /// is already in place, so callers must still save the project's subdomain.
+  static Future<({String domain, String? warning})> setupOdoo({
     required String subdomain,
     required int httpPort,
     required int longpollingPort,
@@ -480,13 +490,14 @@ class NginxService {
     );
 
     await _writeConf(confDir, getConfFileName(subdomain), content);
-    await _addHostsEntry(domain);
-    await _reloadNginx(container);
+    final hosts = await _editHosts(domain, add: true);
+    final reload = await _reloadNginx(container);
 
-    return domain;
+    return (domain: domain, warning: _failureWarning(domain, hosts, reload));
   }
 
-  static Future<String> setupGeneric({
+  /// See [setupOdoo] for the meaning of [warning].
+  static Future<({String domain, String? warning})> setupGeneric({
     required String subdomain,
     required int port,
   }) async {
@@ -505,15 +516,55 @@ class NginxService {
     );
 
     await _writeConf(confDir, getConfFileName(subdomain), content);
-    await _addHostsEntry(domain);
-    await _reloadNginx(container);
+    final hosts = await _editHosts(domain, add: true);
+    final reload = await _reloadNginx(container);
 
-    return domain;
+    return (domain: domain, warning: _failureWarning(domain, hosts, reload));
+  }
+
+  // `proxy_pass http://host:PORT` and upstream `server host:PORT`, not commented.
+  static final _proxyPort = RegExp(
+      r'(?<=^[^#\n]*)((?:proxy_pass\s+https?://|\bserver\s+)(?:\[[^\]\s]+\]|[^\s:;/#\[]+):)(\d+)',
+      multiLine: true);
+
+  /// Points an existing conf to [newPort] by editing only the port, because a
+  /// linked conf may be hand-written. Returns a warning like [setupOdoo], and
+  /// throws without changing anything when it is unclear which port to replace.
+  static Future<String?> updateGenericPort({
+    required String subdomain,
+    required int? oldPort,
+    required int newPort,
+  }) async {
+    final nginx = await loadSettings();
+    _validateSettings(nginx);
+
+    final fileName = getConfFileName(subdomain);
+    final file = File(p.join(nginx['confDir'] as String, fileName));
+    final content = await file.readAsString();
+    final ports = {
+      for (final m in _proxyPort.allMatches(content)) int.parse(m[2]!)
+    };
+    final target = ports.contains(oldPort)
+        ? oldPort
+        : ports.length == 1
+            ? ports.single
+            : null;
+    if (target == null) {
+      throw Exception('$fileName: cannot tell which port to replace '
+          '(found: ${ports.isEmpty ? 'none' : ports.join(', ')})');
+    }
+    await file.writeAsString(content.replaceAllMapped(_proxyPort,
+        (m) => int.parse(m[2]!) == target ? '${m[1]}$newPort' : m[0]!));
+
+    final reload = await _reloadNginx(nginx['containerName'] as String);
+    return _failureWarning(fileName, null, reload);
   }
 
   // ── Remove ──
 
-  static Future<void> removeNginx(String subdomain) async {
+  /// Returns a warning when the conf is removed but the hosts edit or the nginx
+  /// reload failed, null when everything succeeded.
+  static Future<String?> removeNginx(String subdomain) async {
     final nginx = await loadSettings();
     _validateSettings(nginx);
 
@@ -523,18 +574,37 @@ class NginxService {
     final domain = '$subdomain${_ensureDot(suffix)}';
 
     await _removeConf(confDir, getConfFileName(subdomain));
-    await _removeHostsEntry(domain);
-    await _reloadNginx(container);
+    final hosts = await _editHosts(domain, add: false);
+    final reload = await _reloadNginx(container);
+
+    return _failureWarning(domain, hosts, reload);
   }
 
   // ── Private helpers ──
+
+  static String? _failureWarning(
+      String domain, CommandResult? hosts, CommandResult reload) {
+    String detail(CommandResult r) =>
+        r.stderr.isNotEmpty ? r.stderr : 'exit code ${r.exitCode}';
+    final failures = [
+      if (hosts != null && !hosts.isSuccess) 'hosts: ${detail(hosts)}',
+      if (!reload.isSuccess) 'nginx reload: ${detail(reload)}',
+    ];
+    if (failures.isEmpty) return null;
+    final warning = failures.join('\n');
+    debugPrint('[NginxService] $domain not fully applied: $warning');
+    return warning;
+  }
 
   static void _validateSettings(Map<String, dynamic> nginx) {
     if (nginx['confDir'] == null ||
         nginx['domainSuffix'] == null ||
         nginx['containerName'] == null ||
         (nginx['confDir'] as String).isEmpty ||
-        (nginx['domainSuffix'] as String).trim().isEmpty) {
+        (nginx['domainSuffix'] as String)
+            .replaceAll('.', '')
+            .trim()
+            .isEmpty) {
       throw Exception('Nginx settings not configured');
     }
   }
@@ -554,7 +624,7 @@ class NginxService {
 
   static Future<CommandResult> _reloadNginx(String containerName) async {
     final docker = await PlatformService.dockerPath;
-    return CommandRunner.run(
+    return runCommand(
         docker, ['exec', containerName, 'nginx', '-s', 'reload']);
   }
 
@@ -565,32 +635,69 @@ class NginxService {
     return '/etc/hosts';
   }
 
-  static Future<void> _addHostsEntry(String domain) async {
-    final hostsFile = File(_hostsPath);
-    final content = await hostsFile.readAsString();
-    if (content.contains(domain)) return;
+  /// Whether a non-comment hosts line maps exactly [domain].
+  static Future<bool> _hostsMaps(String domain) async {
+    // A Windows hosts file may be saved in an ANSI code page.
+    final content = await File(_hostsPath)
+        .readAsString(encoding: const Utf8Codec(allowMalformed: true));
+    return LineSplitter.split(content).any((line) => line
+        .split('#')
+        .first
+        .trim()
+        .split(RegExp(r'\s+'))
+        .skip(1)
+        .contains(domain));
+  }
 
+  /// Null when there was nothing to change. Never throws: the nginx conf is
+  /// already changed by now, so a failure here must end up as a warning.
+  static Future<CommandResult?> _editHosts(String domain,
+      {required bool add}) async {
+    try {
+      if (await _hostsMaps(domain) == add) return null;
+      final result =
+          await (add ? _addHostsEntry(domain) : _removeHostsEntry(domain));
+      if (!result.isSuccess || await _hostsMaps(domain) == add) return result;
+      // Start-Process does not pass on the elevated child's exit code, and the
+      // removal keeps lines that also name other hosts.
+      return CommandResult(
+        exitCode: -1,
+        stdout: '',
+        stderr: add
+            ? '$_hostsPath still has no entry for $domain'
+            : '$_hostsPath still has an entry for $domain',
+      );
+    } catch (e) {
+      return CommandResult(exitCode: -1, stdout: '', stderr: e.toString());
+    }
+  }
+
+  static Future<CommandResult> _addHostsEntry(String domain) async {
     final entry = '127.0.0.1\t$domain';
+    // Without a trailing newline the entry would be glued to the last line.
+    final append =
+        'if [ \$(tail -c1 /etc/hosts | wc -l) -eq 0 ]; then echo >> /etc/hosts; fi; '
+        'echo \'$entry\' >> /etc/hosts';
 
     if (Platform.isMacOS) {
-      await CommandRunner.run('osascript', [
+      return runCommand('osascript', [
         '-e',
-        'do shell script "echo \'$entry\' >> /etc/hosts" with administrator privileges',
+        'do shell script "$append" with administrator privileges',
       ]);
     } else if (Platform.isLinux) {
-      await CommandRunner.run('pkexec', [
-        'bash',
-        '-c',
-        'echo "$entry" >> /etc/hosts',
-      ]);
-    } else if (Platform.isWindows) {
+      return runCommand('pkexec', ['bash', '-c', append]);
+    } else {
       final tempDir = Platform.environment['TEMP'] ?? r'C:\Windows\Temp';
       final script = File(p.join(tempDir, 'odoo_hosts_add.ps1'));
+      const hp = r'C:\Windows\System32\drivers\etc\hosts';
       await script.writeAsString(
-        'Add-Content -Path "C:\\Windows\\System32\\drivers\\etc\\hosts" -Value "$entry" -Encoding UTF8',
+        '\$ErrorActionPreference = "Stop"\n'
+        '\$raw = [IO.File]::ReadAllText("$hp")\n'
+        '\$nl = if (\$raw -and -not \$raw.EndsWith("`n")) { "`r`n" } else { "" }\n'
+        'Add-Content -Path "$hp" -Value (\$nl + "$entry") -Encoding UTF8',
       );
       try {
-        await CommandRunner.run('powershell', [
+        return await runCommand('powershell', [
           '-Command',
           'Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${script.path}"',
         ]);
@@ -600,27 +707,34 @@ class NginxService {
     }
   }
 
-  static Future<void> _removeHostsEntry(String domain) async {
+  static Future<CommandResult> _removeHostsEntry(String domain) async {
+    // Only lines whose single hostname is [domain]. `[.]` instead of `\.` keeps
+    // the pattern free of backslashes, which AppleScript would unescape.
+    // LC_ALL=C: in a UTF-8 locale sed stops at bytes that are not UTF-8.
+    final host = domain.replaceAll('.', '[.]');
+    final sedScript =
+        '/^[[:space:]]*[^#[:space:]]+[[:space:]]+$host[[:space:]]*(#.*)?\$/d';
     if (Platform.isMacOS) {
-      await CommandRunner.run('osascript', [
+      return runCommand('osascript', [
         '-e',
-        'do shell script "sed -i \'\' \'/$domain/d\' /etc/hosts" with administrator privileges',
+        'do shell script "LC_ALL=C sed -i \'\' -E \'$sedScript\' /etc/hosts" with administrator privileges',
       ]);
     } else if (Platform.isLinux) {
-      await CommandRunner.run('pkexec', [
+      return runCommand('pkexec', [
         'bash',
         '-c',
-        'sed -i \'/$domain/d\' /etc/hosts',
+        'LC_ALL=C sed -i -E \'$sedScript\' /etc/hosts',
       ]);
-    } else if (Platform.isWindows) {
+    } else {
       final tempDir = Platform.environment['TEMP'] ?? r'C:\Windows\Temp';
       final script = File(p.join(tempDir, 'odoo_hosts_remove.ps1'));
       const hp = r'C:\Windows\System32\drivers\etc\hosts';
       await script.writeAsString(
-        '(Get-Content "$hp") | Where-Object { \$_ -notmatch "$domain" } | Set-Content "$hp" -Encoding UTF8',
+        '\$ErrorActionPreference = "Stop"\n'
+        '(Get-Content "$hp") | Where-Object { \$_ -notmatch \'^\\s*[^#\\s]+\\s+$host\\s*(#.*)?\$\' } | Set-Content "$hp" -Encoding UTF8',
       );
       try {
-        await CommandRunner.run('powershell', [
+        return await runCommand('powershell', [
           '-Command',
           'Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${script.path}"',
         ]);

@@ -1046,6 +1046,31 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String odooConfUpdateFailed(String error) {
+    return 'odoo.conf 업데이트 실패: $error';
+  }
+
+  @override
+  String odooConfPortLineMissing(String keys) {
+    return '포트가 업데이트되지 않았습니다: odoo.conf에 $keys 항목이 없습니다';
+  }
+
+  @override
+  String odooConfOutsideProject(String path) {
+    return '포트가 업데이트되지 않았습니다: 서버가 프로젝트 폴더 밖의 conf를 사용합니다. 직접 수정하세요: $path';
+  }
+
+  @override
+  String odooPortFixedByLaunchJson(int port) {
+    return '서버는 계속 포트 $port을(를) 사용합니다: .vscode/launch.json에 설정되어 있습니다';
+  }
+
+  @override
+  String nginxNotFullyApplied(String error) {
+    return 'Nginx 구성이 변경되었지만 완전히 적용되지 않았습니다: $error';
+  }
+
+  @override
   String get nginxNotConfigured => '설정에서 Nginx를 먼저 구성하세요';
 
   @override

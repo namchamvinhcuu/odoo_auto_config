@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 class StorageService {
@@ -54,6 +55,7 @@ class StorageService {
   /// Cross-process lock: file-based exclusive lock prevents multiple instances
   /// from corrupting the shared config file.
   static Future<void> _lock = Future.value();
+  static const _lockTimeout = Duration(seconds: 10);
 
   static Future<T> _synchronized<T>(Future<T> Function() fn) {
     final prev = _lock;
@@ -61,26 +63,43 @@ class StorageService {
     _lock = completer.future.then((_) {}, onError: (_) {});
     () async {
       await prev;
-      // Cross-process file lock (with timeout to avoid hanging)
-      final lockFile = File(_lockPath);
-      await lockFile.parent.create(recursive: true);
-      final raf = await lockFile.open(mode: FileMode.write);
       try {
-        await raf.lock(FileLock.exclusive).timeout(
-          const Duration(seconds: 10),
-          onTimeout: () => raf, // proceed without lock after timeout
-        );
-        completer.complete(await fn());
+        completer.complete(await _withFileLock(fn));
       } catch (e, s) {
         completer.completeError(e, s);
-      } finally {
-        try {
-          await raf.unlock();
-        } catch (_) {}
-        await raf.close();
       }
     }();
     return completer.future;
+  }
+
+  /// Runs [fn] holding the cross-process lock. The lock is released before the
+  /// result is returned: closing the file drops every lock this process holds
+  /// on it, which would include the one of the next queued operation.
+  static Future<T> _withFileLock<T>(Future<T> Function() fn) async {
+    final lockFile = File(_lockPath);
+    await lockFile.parent.create(recursive: true);
+    // Not FileMode.write: that truncates a file another instance has locked.
+    final raf = await lockFile.open(mode: FileMode.append);
+    try {
+      final waited = Stopwatch()..start();
+      while (true) {
+        try {
+          await raf.lock(FileLock.exclusive); // throws when another holds it
+          break;
+        } on FileSystemException {
+          if (waited.elapsed >= _lockTimeout) rethrow;
+          await Future.delayed(const Duration(milliseconds: 50));
+        }
+      }
+      return await fn();
+    } finally {
+      try {
+        await raf.unlock();
+      } catch (_) {}
+      try {
+        await raf.close();
+      } catch (_) {}
+    }
   }
 
   static Future<Map<String, dynamic>> _readConfig() async {
@@ -107,10 +126,62 @@ class StorageService {
   static Future<void> _writeConfig(Map<String, dynamic> config) async {
     final file = File(_configPath);
     await file.parent.create(recursive: true);
+    // Older versions kept a second plain-text copy of the GitHub token here.
+    (config['settings'] as Map<String, dynamic>?)?.remove('gitToken');
     _lastWriteTime = DateTime.now(); // Mark self-write to ignore in watcher
+    await _restrictToOwner(file);
     await file.writeAsString(
       const JsonEncoder.withIndent('  ').convert(config),
     );
+  }
+
+  /// Applies what [_writeConfig] guarantees to a config saved by an older
+  /// version, without waiting for the next save. Never throws. Rewrites the
+  /// file only to drop the old token copy, so an unreadable config (read as
+  /// empty) is left alone.
+  static Future<void> secureExistingConfig() async {
+    try {
+      final file = File(_configPath);
+      if (!await file.exists()) return;
+      // Usually nothing to do: then do not take the lock at every launch.
+      if (!await _isExposed(file) && !_hasOldToken(await _readConfig())) return;
+      await _synchronized(() async {
+        _lastWriteTime = DateTime.now(); // chmod also triggers the watcher
+        await _restrictToOwner(file);
+        final config = await _readConfig();
+        if (_hasOldToken(config)) await _writeConfig(config);
+      });
+    } catch (e) {
+      debugPrint('[StorageService] cannot secure the existing config: $e');
+    }
+  }
+
+  static bool _hasOldToken(Map<String, dynamic> config) =>
+      (config['settings'] as Map<String, dynamic>?)?.containsKey('gitToken') ??
+      false;
+
+  /// Whether users other than the owner have any access to [file].
+  static Future<bool> _isExposed(File file) async {
+    if (Platform.isWindows) return false;
+    const groupAndOthers = 0x3F; // rwxrwx
+    return (await file.stat()).mode & groupAndOthers != 0;
+  }
+
+  /// The config holds tokens and database passwords in plain text. Runs before
+  /// the write so they never land in a file other users can read. A failure is
+  /// only logged: saving matters more.
+  static Future<void> _restrictToOwner(File file) async {
+    if (Platform.isWindows) return;
+    try {
+      if (!await file.exists()) await file.create();
+      if (!await _isExposed(file)) return;
+      final result = await Process.run('chmod', ['600', file.path]);
+      if (result.exitCode != 0) {
+        debugPrint('[StorageService] chmod 600 ${file.path} failed: ${result.stderr}');
+      }
+    } catch (e) {
+      debugPrint('[StorageService] cannot restrict ${file.path}: $e');
+    }
   }
 
   // ── Registered Venvs ──

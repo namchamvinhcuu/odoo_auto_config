@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -75,6 +76,10 @@ void main() async {
       exit(0);
     },
   );
+
+  // Not awaited: it may wait for another instance's config lock, and that must
+  // not delay the window.
+  unawaited(StorageService.secureExistingConfig());
 
   // Watch config file for changes from other instances → reload all providers
   StorageService.startConfigWatcher(() {

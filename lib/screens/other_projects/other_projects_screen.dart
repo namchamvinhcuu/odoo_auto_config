@@ -231,7 +231,32 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen> {
       await ref
           .read(otherProjectsProvider.notifier)
           .updateWorkspace(workspace, updated);
+      final port = updated.port;
+      if (updated.hasNginx && port != null && port != workspace.port) {
+        await _updateNginxPort(updated.nginxSubdomain!, workspace.port, port);
+      }
     }
+  }
+
+  Future<void> _updateNginxPort(String subdomain, int? oldPort, int port) async {
+    String? message;
+    try {
+      final warning = await NginxService.updateGenericPort(
+        subdomain: subdomain,
+        oldPort: oldPort,
+        newPort: port,
+      );
+      if (warning != null && mounted) {
+        message = context.l10n.nginxNotFullyApplied(warning);
+      }
+    } catch (e) {
+      debugPrint('[OtherProjectsScreen] nginx port update failed for $subdomain: $e');
+      if (mounted) message = context.l10n.nginxFailed(e.toString());
+    }
+    if (message == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
+    );
   }
 
   Future<void> _openInFileManager(String path) async {
@@ -435,6 +460,9 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen> {
   }
 
   Future<void> _setupNginx(WorkspaceInfo ws) async {
+    // Read before any await: switching tabs disposes this screen, and `ref`
+    // must not be used after that, yet the workspace still has to be saved.
+    final notifier = ref.read(otherProjectsProvider.notifier);
     final nginx = await NginxService.loadSettings();
     final suffix = (nginx['domainSuffix'] ?? '').toString();
     if (suffix.isEmpty || (nginx['confDir'] ?? '').toString().isEmpty) {
@@ -500,7 +528,7 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen> {
     }
 
     try {
-      final domain = await NginxService.setupGeneric(
+      final (:domain, :warning) = await NginxService.setupGeneric(
         subdomain: result.subdomain,
         port: port,
       );
@@ -509,15 +537,19 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen> {
         nginxSubdomain: () => result.subdomain,
         port: result.port ?? port,
       );
-      await ref
-          .read(otherProjectsProvider.notifier)
-          .updateWorkspace(ws, updated);
+      await notifier.updateWorkspace(ws, updated);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.nginxSetupSuccess(domain))),
+          warning != null
+              ? SnackBar(
+                  content: Text(context.l10n.nginxNotFullyApplied(warning)),
+                  backgroundColor: Colors.red,
+                )
+              : SnackBar(content: Text(context.l10n.nginxSetupSuccess(domain))),
         );
       }
     } catch (e) {
+      debugPrint('[OtherProjectsScreen] nginx setup failed for ${ws.path}: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -530,6 +562,7 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen> {
   }
 
   Future<void> _removeNginx(WorkspaceInfo ws) async {
+    final notifier = ref.read(otherProjectsProvider.notifier); // see _setupNginx
     final subdomain = NginxService.sanitizeSubdomain(ws.name);
     final confirmed = await AppDialog.show<bool>(
       context: context,
@@ -557,20 +590,25 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen> {
       final suffix = (nginx['domainSuffix'] ?? '').toString();
       final dotSuffix = suffix.startsWith('.') ? suffix : '.$suffix';
       final sub = ws.nginxSubdomain ?? subdomain;
-      await NginxService.removeNginx(sub);
+      final warning = await NginxService.removeNginx(sub);
       // Clear subdomain from workspace
       final updated = ws.copyWith(nginxSubdomain: () => null);
-      await ref
-          .read(otherProjectsProvider.notifier)
-          .updateWorkspace(ws, updated);
+      await notifier.updateWorkspace(ws, updated);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(context.l10n.nginxRemoveSuccess('$sub$dotSuffix')),
-          ),
+          warning != null
+              ? SnackBar(
+                  content: Text(context.l10n.nginxNotFullyApplied(warning)),
+                  backgroundColor: Colors.red,
+                )
+              : SnackBar(
+                  content:
+                      Text(context.l10n.nginxRemoveSuccess('$sub$dotSuffix')),
+                ),
         );
       }
     } catch (e) {
+      debugPrint('[OtherProjectsScreen] nginx removal failed for ${ws.path}: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -608,7 +646,19 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen> {
       ),
     );
     if (confirmed == true) {
-      await ref.read(otherProjectsProvider.notifier).deleteWorkspace(workspace);
+      final (:warning, :error) = await ref
+          .read(otherProjectsProvider.notifier)
+          .deleteWorkspace(workspace);
+      if ((warning ?? error) != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error != null
+                ? context.l10n.nginxFailed(error)
+                : context.l10n.nginxNotFullyApplied(warning!)),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 

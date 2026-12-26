@@ -3,8 +3,9 @@
 // 1. `checkPort` gọi `lsof -i :P -sTCP:LISTEN`: `-sTCP` không lọc UDP, nên một
 //    socket UDP (QUIC) bị báo là đang chiếm port và app đề nghị kill nhầm
 //    process vô can.
-// 2. `_validateSettings` chỉ chặn `domainSuffix == null`; suffix rỗng lọt qua,
-//    conf bị ghi đè với domain hỏng `<sub>.`.
+// 2. `_validateSettings` chỉ chặn `domainSuffix == null`; suffix rỗng (và sau
+//    đó là suffix chỉ gồm dấu chấm) lọt qua, conf bị ghi đè với domain hỏng
+//    `<sub>.`.
 //
 // ── An toàn (phần 2) ──
 // `setupOdoo`/`setupGeneric`/`removeNginx` khi đi tiếp sẽ sửa /etc/hosts (có
@@ -99,6 +100,10 @@ void main() {
       await conf.writeAsString(oldConf);
       configReads = 0;
       blocked = [];
+      final original = NginxService.runCommand;
+      addTearDown(() => NginxService.runCommand = original);
+      NginxService.runCommand = (executable, args) async =>
+          throw StateError('Lệnh bị chặn trong test: $executable $args');
     });
 
     tearDown(() => tmp.delete(recursive: true));
@@ -146,7 +151,7 @@ void main() {
     };
 
     calls.forEach((name, call) {
-      for (final suffix in ['', '  \t']) {
+      for (final suffix in ['', '  \t', '.', '..', ' . ']) {
         test('$name với suffix ${jsonEncode(suffix)} → ném lỗi, giữ nguyên conf',
             () async {
           final error = await errorOf(call, suffix);
@@ -160,14 +165,16 @@ void main() {
 
       // Đối chứng: chứng minh config giả thật sự được đọc. Nếu không, map rỗng
       // cũng ném đúng thông báo trên và các test phía trên xanh giả.
-      test('$name với suffix hợp lệ → qua validate, đi tới file conf',
-          () async {
-        final error = await errorOf(call, '.demo.test');
+      for (final suffix in ['.x.test', 'x.test']) {
+        test('$name với suffix hợp lệ "$suffix" → qua validate, tới file conf',
+            () async {
+          final error = await errorOf(call, suffix);
 
-        expect(configReads, 1);
-        expect(error, isA<_BlockedFile>());
-        expect(blocked, [conf.path]);
-      });
+          expect(configReads, 1);
+          expect(error, isA<_BlockedFile>());
+          expect(blocked, [conf.path]);
+        });
+      }
     });
   });
 }

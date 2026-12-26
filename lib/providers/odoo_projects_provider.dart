@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
@@ -66,27 +67,38 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
         project.httpPort, project.longpollingPort, project.path);
   }
 
-  Future<void> deleteProject(ProjectInfo project) async {
+  /// The project is removed even when its nginx cleanup fails: [warning] when
+  /// the cleanup was only partly applied, [error] when it did not happen.
+  Future<({String? warning, String? error})> deleteProject(
+      ProjectInfo project) async {
+    String? warning;
+    String? error;
     // Cleanup nginx if configured
     if (project.hasNginx) {
       try {
-        await NginxService.removeNginx(project.nginxSubdomain!);
-      } catch (_) {}
+        warning = await NginxService.removeNginx(project.nginxSubdomain!);
+      } catch (e) {
+        debugPrint('[OdooProjectsProvider] nginx cleanup failed for ${project.path}: $e');
+        error = e.toString();
+      }
     }
     await StorageService.removeProject(project.path);
     await reload();
+    return (warning: warning, error: error);
   }
 
-  /// Replace a project (remove old by path, add updated). Used for nginx, edit, etc.
+  /// Replace a project. Used for nginx, edit, etc. addProject replaces by path
+  /// in one write, so a failed save never drops the project.
   Future<void> updateProject(ProjectInfo old, ProjectInfo updated) async {
-    await StorageService.removeProject(old.path);
     await StorageService.addProject(updated.toJson());
+    if (old.path != updated.path) {
+      await StorageService.removeProject(old.path);
+    }
     await reload();
   }
 
   Future<void> toggleFavourite(ProjectInfo project) async {
     final updated = project.copyWith(favourite: !project.favourite);
-    await StorageService.removeProject(project.path);
     await StorageService.addProject(updated.toJson());
     await reload();
   }

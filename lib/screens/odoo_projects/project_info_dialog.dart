@@ -115,10 +115,7 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
     final projPath = widget.project.path;
 
     // Try to find odoo.conf and parse DB settings
-    for (final candidate in [
-      p.join(projPath, 'odoo.conf'),
-      p.join(projPath, 'config', 'odoo.conf'),
-    ]) {
+    for (final candidate in OdooLaunchConfigService.confCandidates(projPath)) {
       if (await File(candidate).exists()) {
         _confPath = candidate;
         // Parse db_user, db_host, db_port from conf

@@ -1060,6 +1060,31 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String odooConfUpdateFailed(String error) {
+    return 'Không cập nhật được odoo.conf: $error';
+  }
+
+  @override
+  String odooConfPortLineMissing(String keys) {
+    return 'Chưa đổi được port: odoo.conf không có dòng $keys';
+  }
+
+  @override
+  String odooConfOutsideProject(String path) {
+    return 'Chưa đổi được port: server dùng file conf nằm ngoài thư mục project, hãy sửa tay: $path';
+  }
+
+  @override
+  String odooPortFixedByLaunchJson(int port) {
+    return 'Server vẫn sẽ dùng port $port: port này được đặt trong .vscode/launch.json';
+  }
+
+  @override
+  String nginxNotFullyApplied(String error) {
+    return 'Đã đổi cấu hình Nginx nhưng chưa áp dụng hết: $error';
+  }
+
+  @override
   String get nginxNotConfigured => 'Cấu hình Nginx trong Cài đặt trước';
 
   @override

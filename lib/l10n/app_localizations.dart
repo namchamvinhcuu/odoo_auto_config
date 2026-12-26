@@ -1990,6 +1990,36 @@ abstract class AppLocalizations {
   /// **'Nginx error: {error}'**
   String nginxFailed(String error);
 
+  /// No description provided for @odooConfUpdateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to update odoo.conf: {error}'**
+  String odooConfUpdateFailed(String error);
+
+  /// No description provided for @odooConfPortLineMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Port not updated: odoo.conf has no line for {keys}'**
+  String odooConfPortLineMissing(String keys);
+
+  /// No description provided for @odooConfOutsideProject.
+  ///
+  /// In en, this message translates to:
+  /// **'Port not updated: the server uses a conf outside the project folder, edit it by hand: {path}'**
+  String odooConfOutsideProject(String path);
+
+  /// No description provided for @odooPortFixedByLaunchJson.
+  ///
+  /// In en, this message translates to:
+  /// **'The server will still use port {port}: it is set in .vscode/launch.json'**
+  String odooPortFixedByLaunchJson(int port);
+
+  /// No description provided for @nginxNotFullyApplied.
+  ///
+  /// In en, this message translates to:
+  /// **'Nginx config changed but not fully applied: {error}'**
+  String nginxNotFullyApplied(String error);
+
   /// No description provided for @nginxNotConfigured.
   ///
   /// In en, this message translates to:

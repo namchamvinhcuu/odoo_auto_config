@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/services/platform_service.dart';
 
@@ -49,6 +50,28 @@ class OdooLaunchConfig {
 /// Single source of truth for launch resolution — used by both the project
 /// info dialog and the workspace "run server" feature.
 class OdooLaunchConfigService {
+  /// Where a project keeps its odoo.conf when launch.json names none, in
+  /// lookup order.
+  static List<String> confCandidates(String projectPath) => [
+        p.join(projectPath, 'odoo.conf'),
+        p.join(projectPath, 'config', 'odoo.conf'),
+      ];
+
+  static const _jsonString = r'"(?:[^"\\]|\\.)*"';
+  static final _comments =
+      RegExp('$_jsonString' r'|//[^\r\n]*|/\*[\s\S]*?\*/');
+  static final _trailingCommas = RegExp('$_jsonString' r'|,(?=\s*[}\]])');
+
+  /// Decodes launch.json, in which VSCode allows comments and trailing commas.
+  /// Throws a [FormatException] when it is malformed even so.
+  static Map<String, dynamic> decodeLaunchJson(String content) {
+    // Strings are matched first and kept, so a `//` in a URL survives.
+    String keepStrings(Match m) => m[0]!.startsWith('"') ? m[0]! : '';
+    return jsonDecode(content
+        .replaceAllMapped(_comments, keepStrings)
+        .replaceAllMapped(_trailingCommas, keepStrings)) as Map<String, dynamic>;
+  }
+
   static Future<OdooLaunchConfig> resolve(String projectPath) async {
     String? python;
     String? odooBin;
@@ -59,8 +82,7 @@ class OdooLaunchConfigService {
     final launchFile = File(p.join(projectPath, '.vscode', 'launch.json'));
     if (await launchFile.exists()) {
       try {
-        final json =
-            jsonDecode(await launchFile.readAsString()) as Map<String, dynamic>;
+        final json = decodeLaunchJson(await launchFile.readAsString());
         final configs = json['configurations'] as List?;
         if (configs != null && configs.isNotEmpty) {
           final config = configs.first as Map<String, dynamic>;
@@ -76,8 +98,9 @@ class OdooLaunchConfigService {
                 .toList();
           }
         }
-      } catch (_) {
+      } catch (e) {
         // Malformed launch.json → fall through to fallbacks below.
+        debugPrint('[OdooLaunchConfigService] cannot read ${launchFile.path}: $e');
       }
     }
 
@@ -92,11 +115,11 @@ class OdooLaunchConfigService {
     ]);
 
     // Config path: prefer `-c <conf>` from args, else common locations.
-    confPath = _confFromArgs(args) ??
-        await _firstExisting([
-          p.join(projectPath, 'odoo.conf'),
-          p.join(projectPath, 'config', 'odoo.conf'),
-        ]);
+    // A relative one is relative to the project, the server's working directory.
+    final namedConf = _confFromArgs(args);
+    confPath = namedConf != null
+        ? p.join(projectPath, namedConf)
+        : await _firstExisting(confCandidates(projectPath));
 
     // Synthesize a minimal command when launch.json gave no args.
     if (args.isEmpty && confPath != null) {
@@ -105,7 +128,7 @@ class OdooLaunchConfigService {
 
     // HTTP port: explicit --http-port arg wins, else read from odoo.conf.
     final httpPort =
-        _httpPortFromArgs(args) ?? await _httpPortFromConf(confPath);
+        httpPortFromArgs(args) ?? await _httpPortFromConf(confPath);
 
     return OdooLaunchConfig(
       python: python,
@@ -117,10 +140,20 @@ class OdooLaunchConfigService {
     );
   }
 
-  static int? _httpPortFromArgs(List<String> args) {
-    for (var i = 0; i < args.length - 1; i++) {
-      if (args[i] == '--http-port' || args[i] == '-p') {
-        return int.tryParse(args[i + 1]);
+  static int? httpPortFromArgs(List<String> args) =>
+      int.tryParse(_argValue(args, const ['--http-port', '-p']) ?? '');
+
+  static int? longpollingPortFromArgs(List<String> args) => int.tryParse(
+      _argValue(args, const ['--gevent-port', '--longpolling-port']) ?? '');
+
+  /// Value of an option, any of [names], given as `name value` or `name=value`.
+  static String? _argValue(List<String> args, List<String> names) {
+    for (var i = 0; i < args.length; i++) {
+      for (final name in names) {
+        if (args[i].startsWith('$name=')) {
+          return args[i].substring(name.length + 1);
+        }
+        if (args[i] == name && i + 1 < args.length) return args[i + 1];
       }
     }
     return null;
@@ -130,7 +163,7 @@ class OdooLaunchConfigService {
     if (confPath == null) return null;
     try {
       final content = await File(confPath).readAsString();
-      final m = RegExp(r'^\s*http_port\s*=\s*(\d+)', multiLine: true)
+      final m = RegExp(r'^\s*http_port\s*[=:]\s*(\d+)', multiLine: true)
           .firstMatch(content);
       if (m != null) return int.tryParse(m.group(1)!);
     } catch (_) {}
@@ -140,12 +173,8 @@ class OdooLaunchConfigService {
   static String _resolveWorkspace(String value, String projectPath) =>
       value.replaceAll(r'${workspaceFolder}', projectPath);
 
-  static String? _confFromArgs(List<String> args) {
-    for (var i = 0; i < args.length - 1; i++) {
-      if (args[i] == '-c' || args[i] == '--config') return args[i + 1];
-    }
-    return null;
-  }
+  static String? _confFromArgs(List<String> args) =>
+      _argValue(args, const ['--config', '-c']);
 
   static Future<String?> _firstExisting(List<String> candidates) async {
     for (final c in candidates) {

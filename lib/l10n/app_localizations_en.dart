@@ -1070,6 +1070,31 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String odooConfUpdateFailed(String error) {
+    return 'Failed to update odoo.conf: $error';
+  }
+
+  @override
+  String odooConfPortLineMissing(String keys) {
+    return 'Port not updated: odoo.conf has no line for $keys';
+  }
+
+  @override
+  String odooConfOutsideProject(String path) {
+    return 'Port not updated: the server uses a conf outside the project folder, edit it by hand: $path';
+  }
+
+  @override
+  String odooPortFixedByLaunchJson(int port) {
+    return 'The server will still use port $port: it is set in .vscode/launch.json';
+  }
+
+  @override
+  String nginxNotFullyApplied(String error) {
+    return 'Nginx config changed but not fully applied: $error';
+  }
+
+  @override
   String get nginxNotConfigured => 'Configure Nginx in Settings first';
 
   @override
