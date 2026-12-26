@@ -62,6 +62,15 @@ class _FakeFile extends Fake implements File {
   bool existsSync() => files.containsKey(path);
 
   @override
+  Future<File> create({bool recursive = false, bool exclusive = false}) async {
+    files.putIfAbsent(path, () => '');
+    return this;
+  }
+
+  @override
+  Future<FileStat> stat() async => _FakeOwnerOnlyStat();
+
+  @override
   Future<String> readAsString({Encoding encoding = utf8}) async => files[path]!;
 
   @override
@@ -79,6 +88,12 @@ class _FakeFile extends Fake implements File {
     files.remove(path);
     return this;
   }
+}
+
+/// Quyền 600, để `StorageService` không chạy `chmod` thật.
+class _FakeOwnerOnlyStat extends Fake implements FileStat {
+  @override
+  int get mode => 0x180;
 }
 
 /// Khóa file của `StorageService`.

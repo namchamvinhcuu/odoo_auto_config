@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 class StorageService {
@@ -107,10 +108,53 @@ class StorageService {
   static Future<void> _writeConfig(Map<String, dynamic> config) async {
     final file = File(_configPath);
     await file.parent.create(recursive: true);
+    // Older versions kept a second plain-text copy of the GitHub token here.
+    (config['settings'] as Map<String, dynamic>?)?.remove('gitToken');
     _lastWriteTime = DateTime.now(); // Mark self-write to ignore in watcher
+    await _restrictToOwner(file);
     await file.writeAsString(
       const JsonEncoder.withIndent('  ').convert(config),
     );
+  }
+
+  /// Applies what [_writeConfig] guarantees to a config saved by an older
+  /// version, without waiting for the next save. Never throws. Rewrites the
+  /// file only to drop the old token copy, so an unreadable config (read as
+  /// empty) is left alone.
+  static Future<void> secureExistingConfig() async {
+    try {
+      final file = File(_configPath);
+      if (!await file.exists()) return;
+      await _synchronized(() async {
+        _lastWriteTime = DateTime.now(); // chmod also triggers the watcher
+        await _restrictToOwner(file);
+        final config = await _readConfig();
+        final settings = config['settings'] as Map<String, dynamic>?;
+        if (settings?.containsKey('gitToken') ?? false) {
+          await _writeConfig(config);
+        }
+      });
+    } catch (e) {
+      debugPrint('[StorageService] cannot secure the existing config: $e');
+    }
+  }
+
+  /// The config holds tokens and database passwords in plain text. Runs before
+  /// the write so they never land in a file other users can read. A failure is
+  /// only logged: saving matters more.
+  static Future<void> _restrictToOwner(File file) async {
+    if (Platform.isWindows) return;
+    try {
+      if (!await file.exists()) await file.create();
+      const groupAndOthers = 0x3F; // rwxrwx
+      if ((await file.stat()).mode & groupAndOthers == 0) return;
+      final result = await Process.run('chmod', ['600', file.path]);
+      if (result.exitCode != 0) {
+        debugPrint('[StorageService] chmod 600 ${file.path} failed: ${result.stderr}');
+      }
+    } catch (e) {
+      debugPrint('[StorageService] cannot restrict ${file.path}: $e');
+    }
   }
 
   // ── Registered Venvs ──

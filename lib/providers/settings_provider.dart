@@ -193,15 +193,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> _saveGitAccounts() async {
     final accounts = state.gitAccounts;
     final defaultAccount = state.defaultGitAccount ?? '';
-    // Backward compatibility: save default account token to gitToken
-    final def = accounts
-        .where((a) => a['name'] == state.defaultGitAccount)
-        .firstOrNull;
-    final token = def?['token'] ?? '';
     await StorageService.updateSettings((settings) {
       settings['gitAccounts'] = accounts;
       settings['defaultGitAccount'] = defaultAccount;
-      settings['gitToken'] = token;
     });
   }
 
