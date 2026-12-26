@@ -540,6 +540,99 @@ void main() {
     expect(io.files[_nginxConf], contains('3111'));
   });
 
+  // Regression test cho bug: sửa port ở Other Projects không cập nhật nginx conf.
+  group('OtherProjectsScreen sửa workspace', () {
+    String confWith(int port) => '# tự viết\nproxy_pass http://127.0.0.1:$port;\n';
+
+    /// Mở dialog sửa, đổi tên và port rồi bấm Save.
+    Future<void> editPort(WidgetTester tester, String port,
+        {String? nginxSubdomain = 'demo', String? conf}) async {
+      await showOther(tester, nginxSubdomain: nginxSubdomain);
+      io.files[_nginxConf] = conf ?? confWith(3000);
+      await tester.tap(find.byIcon(Icons.edit));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'demo'), 'tên mới');
+      await tester.enterText(find.widgetWithText(TextField, '3000'), port);
+      await confirm(tester, 'Save');
+    }
+
+    void expectWorkspaceSaved(int? port, {String? nginxSubdomain = 'demo'}) {
+      expect(otherUpdates.map((u) => (u.name, u.port, u.nginxSubdomain)),
+          [('tên mới', port, nginxSubdomain)]);
+    }
+
+    testWidgets('đổi port → sửa conf, reload, không báo lỗi', (tester) async {
+      await editPort(tester, '3111');
+
+      expectWorkspaceSaved(3111);
+      expect(io.files[_nginxConf], confWith(3111));
+      expect(commands, ['reload']);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    for (final (name, port, saved, subdomain) in [
+      ('port không đổi', '3000', 3000, 'demo'),
+      ('xóa port', '', null, 'demo'),
+      ('không có nginx', '3111', 3111, null),
+    ]) {
+      testWidgets('$name → lưu, không đụng tới nginx', (tester) async {
+        await editPort(tester, port, nginxSubdomain: subdomain);
+
+        expectWorkspaceSaved(saved, nginxSubdomain: subdomain);
+        expect(io.files[_nginxConf], confWith(3000));
+        expect(commands, isEmpty);
+        expect(find.byType(SnackBar), findsNothing);
+      });
+    }
+
+    testWidgets('reload lỗi → vẫn lưu, báo đỏ', (tester) async {
+      reloadResult = reloadFailed;
+      await editPort(tester, '3111');
+
+      expectWorkspaceSaved(3111);
+      expect(io.files[_nginxConf], confWith(3111));
+      expectSnackBar(tester, warning, red: true);
+    });
+
+    testWidgets('không rõ phải thay port nào → vẫn lưu, báo đỏ, giữ conf',
+        (tester) async {
+      final conf = '${confWith(4000)}${confWith(5000)}';
+      await editPort(tester, '3111', conf: conf);
+
+      expectWorkspaceSaved(3111);
+      expect(io.files[_nginxConf], conf);
+      expect(commands, isEmpty);
+      expectSnackBar(
+          tester,
+          'Nginx error: Exception: demo.conf: cannot tell which port to replace '
+          '(found: 4000, 5000)',
+          red: true);
+    });
+
+    testWidgets('màn hình bị gỡ khi đang reload lỗi → vẫn lưu, không crash',
+        (tester) async {
+      final gate = gates['reload'] = Completer<void>();
+      reloadResult = reloadFailed;
+      await editPort(tester, '3111');
+      expect(commands, ['reload']);
+
+      showScreen.value = false;
+      await tester.pumpAndSettle();
+      final logs = <String>[];
+      final originalDebugPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+      gate.complete();
+      await tester.pumpAndSettle();
+      debugPrint = originalDebugPrint;
+
+      expect(tester.takeException(), isNull);
+      // Dùng `context` đã hủy thì rơi vào catch và bị log là cập nhật thất bại.
+      expect(logs, [contains('not fully applied')]);
+      expectWorkspaceSaved(3111);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+  });
+
   /// Mở dialog thông tin, đổi port 8069/8072 → 8169/8172 rồi lưu; dialog vẫn mở.
   Future<void> savePorts(WidgetTester tester, {String? nginxSubdomain}) async {
     io.files[_odooConf] = 'http_port = 8069\nlongpolling_port = 8072\n';

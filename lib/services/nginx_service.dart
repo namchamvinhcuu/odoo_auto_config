@@ -522,6 +522,44 @@ class NginxService {
     return (domain: domain, warning: _failureWarning(domain, hosts, reload));
   }
 
+  // `proxy_pass http://host:PORT` and upstream `server host:PORT`, not commented.
+  static final _proxyPort = RegExp(
+      r'(?<=^[^#\n]*)((?:proxy_pass\s+https?://|\bserver\s+)(?:\[[^\]\s]+\]|[^\s:;/#\[]+):)(\d+)',
+      multiLine: true);
+
+  /// Points an existing conf to [newPort] by editing only the port, because a
+  /// linked conf may be hand-written. Returns a warning like [setupOdoo], and
+  /// throws without changing anything when it is unclear which port to replace.
+  static Future<String?> updateGenericPort({
+    required String subdomain,
+    required int? oldPort,
+    required int newPort,
+  }) async {
+    final nginx = await loadSettings();
+    _validateSettings(nginx);
+
+    final fileName = getConfFileName(subdomain);
+    final file = File(p.join(nginx['confDir'] as String, fileName));
+    final content = await file.readAsString();
+    final ports = {
+      for (final m in _proxyPort.allMatches(content)) int.parse(m[2]!)
+    };
+    final target = ports.contains(oldPort)
+        ? oldPort
+        : ports.length == 1
+            ? ports.single
+            : null;
+    if (target == null) {
+      throw Exception('$fileName: cannot tell which port to replace '
+          '(found: ${ports.isEmpty ? 'none' : ports.join(', ')})');
+    }
+    await file.writeAsString(content.replaceAllMapped(_proxyPort,
+        (m) => int.parse(m[2]!) == target ? '${m[1]}$newPort' : m[0]!));
+
+    final reload = await _reloadNginx(nginx['containerName'] as String);
+    return _failureWarning(fileName, null, reload);
+  }
+
   // ── Remove ──
 
   /// Returns a warning when the conf is removed but the hosts edit or the nginx
@@ -653,6 +691,7 @@ class NginxService {
       final script = File(p.join(tempDir, 'odoo_hosts_add.ps1'));
       const hp = r'C:\Windows\System32\drivers\etc\hosts';
       await script.writeAsString(
+        '\$ErrorActionPreference = "Stop"\n'
         '\$raw = [IO.File]::ReadAllText("$hp")\n'
         '\$nl = if (\$raw -and -not \$raw.EndsWith("`n")) { "`r`n" } else { "" }\n'
         'Add-Content -Path "$hp" -Value (\$nl + "$entry") -Encoding UTF8',
@@ -691,6 +730,7 @@ class NginxService {
       final script = File(p.join(tempDir, 'odoo_hosts_remove.ps1'));
       const hp = r'C:\Windows\System32\drivers\etc\hosts';
       await script.writeAsString(
+        '\$ErrorActionPreference = "Stop"\n'
         '(Get-Content "$hp") | Where-Object { \$_ -notmatch \'^\\s*[^#\\s]+\\s+$host\\s*(#.*)?\$\' } | Set-Content "$hp" -Encoding UTF8',
       );
       try {

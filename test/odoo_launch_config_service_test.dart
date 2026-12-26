@@ -9,11 +9,13 @@
 // thật, cleanup trong tearDown. Không mock filesystem vì resolve() dựa trực
 // tiếp vào File.exists().
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
+import 'package:odoo_auto_config/services/vscode_config_service.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -157,9 +159,114 @@ void main() {
         expect(config.python, '//server/venv/python');
         expect(config.args,
             ['-c', 'dev.conf', '--proxy=http://localhost:8099/a//b']);
-        expect(config.confPath, 'dev.conf');
+        // `-c` tương đối là so với project, thư mục làm việc của server.
+        expect(config.confPath, p.join(tempDir.path, 'dev.conf'));
       });
     }
+  });
+
+  group('OdooLaunchConfigService.decodeLaunchJson', () {
+    const lines = [
+      '/* đầu file: { "url": 1, } */',
+      '{ // mở ngoặc, "chưa đóng',
+      r'  "url": "http://localhost:8069//a", /* , } "x" */ // cuối dòng',
+      r'  "glob": "/* giữ */ **/*.py",',
+      r'  "text": "a,} b , ] \" // \\", // sau \" và \\',
+      r'  "list": [1, "x,]", 2, /* c */ ],',
+      '  "obj": {"a": 1 ,',
+      '    // comment giữa dấu phẩy và ngoặc',
+      '  },',
+      '  /* nhiều',
+      '     dòng */',
+      '}',
+      '// hết',
+    ];
+    for (final (name, eol) in [('LF', '\n'), ('CRLF', '\r\n')]) {
+      test('$name: bỏ comment và dấu phẩy cuối, giữ nguyên chuỗi', () {
+        expect(OdooLaunchConfigService.decodeLaunchJson(lines.join(eol)), {
+          'url': 'http://localhost:8069//a',
+          'glob': '/* giữ */ **/*.py',
+          'text': r'a,} b , ] " // \',
+          'list': [1, 'x,]', 2],
+          'obj': {'a': 1},
+        });
+      });
+    }
+
+    for (final malformed in [
+      '',
+      '{"a": 1',
+      '{"a" 1}',
+      '{"a": 1 /* chưa đóng }',
+      '{"a": "chưa đóng }',
+      '{"a": 1,, }',
+    ]) {
+      test('vẫn hỏng → FormatException: $malformed', () {
+        expect(() => OdooLaunchConfigService.decodeLaunchJson(malformed),
+            throwsFormatException);
+      });
+    }
+  });
+
+  // Regression test cho bug: launch.json có comment bị coi là hỏng và bị ghi đè,
+  // mất hết cấu hình của người dùng.
+  test('VscodeConfigService.generate giữ cấu hình khác khi launch.json có comment',
+      () async {
+    final launch = await writeFile('.vscode/launch.json', '''
+{
+  // của tôi
+  "configurations": [
+    {"name": "Attach", "url": "http://localhost//x", }, /* giữ */
+    {"name": "Odoo", "python": "/old"},
+  ],
+}
+''');
+
+    await VscodeConfigService().generate(
+      projectPath: tempDir.path,
+      configName: 'Odoo',
+      venvPath: '/venv',
+      odooBinPath: '/odoo/odoo-bin',
+    );
+
+    final configs = (jsonDecode(await launch.readAsString())
+        as Map<String, dynamic>)['configurations'] as List;
+    expect(configs, hasLength(2));
+    expect(configs.first, {'name': 'Attach', 'url': 'http://localhost//x'});
+    expect(configs.last, containsPair('program', '/odoo/odoo-bin'));
+  });
+
+  // Regression test cho bug: ghi lại launch.json làm mất `inputs`, `compounds`.
+  test('VscodeConfigService.generate giữ các khóa khác ở cấp ngoài cùng',
+      () async {
+    const inputs = [
+      {'id': 'db', 'type': 'promptString'},
+    ];
+    const compounds = [
+      {
+        'name': 'All',
+        'configurations': ['Odoo', 'Attach'],
+      },
+    ];
+    final launch = await writeFile('.vscode/launch.json',
+        jsonEncode({'inputs': inputs, 'compounds': compounds}));
+
+    await VscodeConfigService().generate(
+      projectPath: tempDir.path,
+      configName: 'Odoo',
+      venvPath: '/venv',
+      odooBinPath: '/odoo/odoo-bin',
+    );
+
+    expect(jsonDecode(await launch.readAsString()), {
+      'version': '0.2.0',
+      'configurations': [
+        allOf(containsPair('name', 'Odoo'),
+            containsPair('program', '/odoo/odoo-bin')),
+      ],
+      'inputs': inputs,
+      'compounds': compounds,
+    });
   });
 
   group('OdooLaunchConfigService.resolve — không đủ điều kiện chạy', () {
@@ -206,6 +313,24 @@ void main() {
       // Assert
       expect(config.httpPort, 8093);
     });
+
+    for (final (name, line) in [
+      ('=', 'http_port = 8094'),
+      (':', 'http_port: 8094'),
+    ]) {
+      test('đọc http_port viết bằng "$name" từ conf của -c tương đối',
+          () async {
+        await writeFile('.vscode/launch.json',
+            '{"configurations": [{"args": ["-c", "conf/dev.conf"]}]}');
+        await writeFile('conf/dev.conf', '[options]\n$line\n');
+        await writeFile('odoo.conf', 'http_port = 8069\n');
+
+        final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+        expect(config.confPath, p.join(tempDir.path, 'conf/dev.conf'));
+        expect(config.httpPort, 8094);
+      });
+    }
 
     test('lấy http_port từ arg --http-port trong launch.json', () async {
       // Arrange: args có --http-port nhưng KHÔNG có -c → không đọc conf.

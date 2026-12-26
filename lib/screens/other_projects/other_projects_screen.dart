@@ -231,7 +231,32 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen> {
       await ref
           .read(otherProjectsProvider.notifier)
           .updateWorkspace(workspace, updated);
+      final port = updated.port;
+      if (updated.hasNginx && port != null && port != workspace.port) {
+        await _updateNginxPort(updated.nginxSubdomain!, workspace.port, port);
+      }
     }
+  }
+
+  Future<void> _updateNginxPort(String subdomain, int? oldPort, int port) async {
+    String? message;
+    try {
+      final warning = await NginxService.updateGenericPort(
+        subdomain: subdomain,
+        oldPort: oldPort,
+        newPort: port,
+      );
+      if (warning != null && mounted) {
+        message = context.l10n.nginxNotFullyApplied(warning);
+      }
+    } catch (e) {
+      debugPrint('[OtherProjectsScreen] nginx port update failed for $subdomain: $e');
+      if (mounted) message = context.l10n.nginxFailed(e.toString());
+    }
+    if (message == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
+    );
   }
 
   Future<void> _openInFileManager(String path) async {

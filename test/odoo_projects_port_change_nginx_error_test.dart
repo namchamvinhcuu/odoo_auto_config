@@ -903,6 +903,53 @@ void main() {
       expect(updates, hasLength(3));
     });
 
+    for (final (http, lp) in [('8169', '8072'), ('8069', '8172')]) {
+      testWidgets(
+          'đổi DB trong lúc lưu project ($http, $lp) lỗi → lưu lại thì áp dụng',
+          (tester) async {
+        Completer<void>? gate;
+        // Lần lưu đầu không đổi gì, chỉ để mở dialog.
+        await savePort(tester, project(nginxSubdomain: 'demo'),
+            httpPort: '8069', onUpdate: () async {
+          final waiting = gate;
+          if (waiting == null) return;
+          gate = null;
+          await waiting.future;
+          throw Exception('đĩa đầy');
+        }, afterSave: () async {
+          await drainMessages(tester);
+          final failing = gate = Completer<void>();
+          final uncaught = <Object>[];
+          await editAndSave(tester, http, lp, press: (button) async {
+            final onPressed = tester.widget<FilledButton>(button).onPressed!;
+            runZonedGuarded(onPressed, (e, _) => uncaught.add(e));
+          });
+          // Gọi thẳng callback: đường qua UI phải hỏi Postgres thật.
+          tester
+              .widget<ProjectInfoDialog>(find.byType(ProjectInfoDialog))
+              .onDbChanged('demo_db');
+          await tester.pumpAndSettle();
+          failing.complete();
+          await tester.pumpAndSettle();
+          expect(uncaught.map((e) => '$e'), ['Exception: đĩa đầy']);
+          expect(await drainMessages(tester), ['Exception: đĩa đầy']);
+          expect(io.conf, conf);
+          expect(commands, isEmpty);
+
+          await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+          await tester.pumpAndSettle();
+          expect(await drainMessages(tester), ['Saved']);
+        });
+
+        expect(io.conf, 'http_port = $http\nlongpolling_port = $lp\n');
+        expect(io.nginxConf, allOf(contains(http), contains(lp)));
+        expect(commands, hasLength(1));
+        final saved = updates.last;
+        expect(('${saved.httpPort}', '${saved.longpollingPort}', saved.dbName),
+            (http, lp, 'demo_db'));
+      });
+    }
+
     String fixedBy(int port) => 'The server will still use port $port: '
         'it is set in .vscode/launch.json';
     for (final (name, args, http, lp, messages) in [

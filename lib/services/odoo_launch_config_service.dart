@@ -57,6 +57,21 @@ class OdooLaunchConfigService {
         p.join(projectPath, 'config', 'odoo.conf'),
       ];
 
+  static const _jsonString = r'"(?:[^"\\]|\\.)*"';
+  static final _comments =
+      RegExp('$_jsonString' r'|//[^\r\n]*|/\*[\s\S]*?\*/');
+  static final _trailingCommas = RegExp('$_jsonString' r'|,(?=\s*[}\]])');
+
+  /// Decodes launch.json, in which VSCode allows comments and trailing commas.
+  /// Throws a [FormatException] when it is malformed even so.
+  static Map<String, dynamic> decodeLaunchJson(String content) {
+    // Strings are matched first and kept, so a `//` in a URL survives.
+    String keepStrings(Match m) => m[0]!.startsWith('"') ? m[0]! : '';
+    return jsonDecode(content
+        .replaceAllMapped(_comments, keepStrings)
+        .replaceAllMapped(_trailingCommas, keepStrings)) as Map<String, dynamic>;
+  }
+
   static Future<OdooLaunchConfig> resolve(String projectPath) async {
     String? python;
     String? odooBin;
@@ -67,10 +82,7 @@ class OdooLaunchConfigService {
     final launchFile = File(p.join(projectPath, '.vscode', 'launch.json'));
     if (await launchFile.exists()) {
       try {
-        // VSCode allows comments here; only whole-line ones are supported.
-        final content = (await launchFile.readAsString())
-            .replaceAll(RegExp(r'^\s*//.*$', multiLine: true), '');
-        final json = jsonDecode(content) as Map<String, dynamic>;
+        final json = decodeLaunchJson(await launchFile.readAsString());
         final configs = json['configurations'] as List?;
         if (configs != null && configs.isNotEmpty) {
           final config = configs.first as Map<String, dynamic>;
@@ -103,8 +115,11 @@ class OdooLaunchConfigService {
     ]);
 
     // Config path: prefer `-c <conf>` from args, else common locations.
-    confPath = _confFromArgs(args) ??
-        await _firstExisting(confCandidates(projectPath));
+    // A relative one is relative to the project, the server's working directory.
+    final namedConf = _confFromArgs(args);
+    confPath = namedConf != null
+        ? p.join(projectPath, namedConf)
+        : await _firstExisting(confCandidates(projectPath));
 
     // Synthesize a minimal command when launch.json gave no args.
     if (args.isEmpty && confPath != null) {
@@ -148,7 +163,7 @@ class OdooLaunchConfigService {
     if (confPath == null) return null;
     try {
       final content = await File(confPath).readAsString();
-      final m = RegExp(r'^\s*http_port\s*=\s*(\d+)', multiLine: true)
+      final m = RegExp(r'^\s*http_port\s*[=:]\s*(\d+)', multiLine: true)
           .firstMatch(content);
       if (m != null) return int.tryParse(m.group(1)!);
     } catch (_) {}

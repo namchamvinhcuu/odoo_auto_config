@@ -320,7 +320,6 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
             }
           }
         }
-        await StorageService.removeProject(proj.path);
         await StorageService.addProject(updated.toJson());
         if (mounted) {
           setState(() {
@@ -337,7 +336,6 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
         longpollingPort: proj.longpollingPort,
       );
       final updated = proj.copyWith(nginxSubdomain: () => result.subdomain);
-      await StorageService.removeProject(proj.path);
       await StorageService.addProject(updated.toJson());
       if (mounted) {
         setState(() {

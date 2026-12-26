@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'odoo_launch_config_service.dart';
 import 'platform_service.dart';
 
 class VscodeConfigService {
@@ -35,7 +36,7 @@ class VscodeConfigService {
       'justMyCode': false,
     };
 
-    final launch = {
+    final launch = <String, dynamic>{
       'version': '0.2.0',
       'configurations': [config],
     };
@@ -46,13 +47,15 @@ class VscodeConfigService {
     // Merge if exists
     if (await launchFile.exists()) {
       try {
-        final existing =
-            jsonDecode(await launchFile.readAsString()) as Map<String, dynamic>;
+        final existing = OdooLaunchConfigService.decodeLaunchJson(
+            await launchFile.readAsString());
         final existingConfigs =
             (existing['configurations'] as List<dynamic>?) ?? [];
         existingConfigs.removeWhere((c) => c['name'] == configName);
         existingConfigs.add(config);
         launch['configurations'] = existingConfigs;
+        // Keep the user's other keys, such as `inputs` and `compounds`.
+        existing.forEach((key, value) => launch.putIfAbsent(key, () => value));
         logs.add('[+] Merged into existing launch.json');
       } catch (_) {
         logs.add('[WARN] Existing launch.json invalid, overwriting');

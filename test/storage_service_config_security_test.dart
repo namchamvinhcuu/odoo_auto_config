@@ -3,7 +3,7 @@
 // không còn giữ bản sao token cũ ở `settings.gitToken`.
 //
 // ── An toàn ──
-// `_RedirectIO` chuyển mọi file trong thư mục config thật sang thư mục tạm, và
+// `RedirectConfigIO` chuyển mọi file trong thư mục config thật sang thư mục tạm, và
 // `File` trả về báo path tạm, nên `chmod` thật chỉ chạm file tạm. Path nào khác
 // thì ném lỗi trước khi chạm đĩa. Mọi token ở đây đều là chuỗi giả.
 
@@ -17,93 +17,12 @@ import 'package:odoo_auto_config/providers/settings_provider.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:path/path.dart' as p;
 
-const _configName = 'odoo_auto_config.json';
+import 'support/redirect_config_io.dart';
+
 const _tokenA = 'fake-token-aaa';
 const _tokenB = 'fake-token-bbb';
 const _oldToken = 'fake-token-old-copy';
 const _dbPassword = 'fake-db-password'; // secret-allow: chuỗi giả
-
-final _liveDir = p.join(
-  Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'] ?? '.',
-  '.config',
-  'odoo_auto_config',
-);
-
-base class _RedirectIO extends IOOverrides {
-  _RedirectIO(this.tempDir, {String? root}) : root = root ?? tempDir;
-
-  final String tempDir;
-
-  /// Path nằm ngoài thư mục này bị chặn.
-  final String root;
-
-  /// Bọc file config, để quan sát lúc ghi hoặc giả lỗi.
-  File Function(File real)? wrapConfig;
-
-  String _map(String path) {
-    if (path == _liveDir) return tempDir;
-    if (p.dirname(path) == _liveDir) return p.join(tempDir, p.basename(path));
-    if (path == root || p.isWithin(root, path)) return path;
-    throw StateError('Path bị chặn trong test: $path');
-  }
-
-  @override
-  File createFile(String path) {
-    final real = super.createFile(_map(path));
-    final wrap = wrapConfig;
-    return wrap != null && p.basename(path) == _configName ? wrap(real) : real;
-  }
-
-  @override
-  Directory createDirectory(String path) => super.createDirectory(_map(path));
-
-  @override
-  Future<FileStat> stat(String path) => super.stat(_map(path));
-}
-
-/// File thật, thêm chỗ quan sát lúc ghi và chỗ giả lỗi.
-class _ObservedFile extends Fake implements File {
-  _ObservedFile(this._real, {this.onWrite, this.statError, String? reportedPath})
-      : path = reportedPath ?? _real.path;
-
-  final File _real;
-  final Future<void> Function(File real)? onWrite;
-  final Object? statError;
-
-  /// `chmod` nhận path này.
-  @override
-  final String path;
-
-  @override
-  Directory get parent => _real.parent;
-
-  @override
-  Future<bool> exists() => _real.exists();
-
-  @override
-  Future<File> create({bool recursive = false, bool exclusive = false}) =>
-      _real.create(recursive: recursive, exclusive: exclusive);
-
-  @override
-  Future<FileStat> stat() async {
-    if (statError case final error?) throw error;
-    return _real.stat();
-  }
-
-  @override
-  Future<String> readAsString({Encoding encoding = utf8}) =>
-      _real.readAsString(encoding: encoding);
-
-  @override
-  Future<File> writeAsString(String contents,
-      {FileMode mode = FileMode.write,
-      Encoding encoding = utf8,
-      bool flush = false}) async {
-    await onWrite?.call(_real);
-    return _real.writeAsString(contents,
-        mode: mode, encoding: encoding, flush: flush);
-  }
-}
 
 /// `build()` thật quét Python/Docker/Postgres của máy, nên phải bỏ.
 class _NoScanSettingsNotifier extends SettingsNotifier {
@@ -116,7 +35,7 @@ class _StopBeforeWrite implements Exception {}
 void main() {
   late Directory temp;
   late File config;
-  late _RedirectIO io;
+  late RedirectConfigIO io;
 
   Future<T> isolated<T>(Future<T> Function() body) =>
       IOOverrides.runWithIOOverrides(body, io);
@@ -167,14 +86,8 @@ void main() {
   setUp(() async {
     temp =await Directory.systemTemp.createTemp('oac_config_security_');
     addTearDown(() => temp.delete(recursive: true));
-    config = File(p.join(temp.path, _configName));
-    io = _RedirectIO(temp.path);
-
-    final redirected = await isolated(
-        () async => File(p.join(_liveDir, _configName)).path);
-    if (redirected != config.path) {
-      throw StateError('Config không được chuyển sang thư mục tạm, dừng test.');
-    }
+    config = File(p.join(temp.path, configFileName));
+    io = RedirectConfigIO(temp.path)..checkRedirected();
   });
 
   // Windows không có quyền POSIX, và code cũng bỏ qua ở đó.
@@ -239,8 +152,8 @@ void main() {
           'content is written', () async {
         if (existing) await writeExisting({'unknownKey': 42});
         final modesAtWrite = <String>[];
-        io.wrapConfig = (real) => _ObservedFile(real,
-            onWrite: (file) async => modesAtWrite.add(await modeOf(file)));
+        io.wrapConfig = (real) => ObservedFile(real,
+            onWrite: (file, _) async => modesAtWrite.add(await modeOf(file)));
 
         await isolated(() => StorageService.addProject({'path': '/p/one'}));
 
@@ -271,8 +184,8 @@ void main() {
     test('chmod fails: logged without secrets, save completes', () async {
       await writeExisting(legacyConfig());
       // chmod thật chạy trên một path tạm không tồn tại nên trả mã lỗi.
-      final missing = p.join(temp.path, 'missing', _configName);
-      io.wrapConfig = (real) => _ObservedFile(real, reportedPath: missing);
+      final missing = p.join(temp.path, 'missing', configFileName);
+      io.wrapConfig = (real) => ObservedFile(real, reportedPath: missing);
 
       await saveAndExpectSaved();
 
@@ -281,7 +194,7 @@ void main() {
 
     test('stat throws: logged without secrets, save completes', () async {
       await writeExisting(legacyConfig());
-      io.wrapConfig = (real) => _ObservedFile(real,
+      io.wrapConfig = (real) => ObservedFile(real,
           statError: const FileSystemException('stat refused'));
 
       await saveAndExpectSaved();
@@ -334,12 +247,12 @@ void main() {
       logs = captureLogs();
       writes = 0;
       io.wrapConfig =
-          (real) => _ObservedFile(real, onWrite: (_) async => writes++);
+          (real) => ObservedFile(real, onWrite: (_, _) async => writes++);
     });
 
     test('without a config file it creates nothing', () async {
       final absent = p.join(temp.path, 'absent');
-      io = _RedirectIO(absent, root: temp.path);
+      io = RedirectConfigIO(absent, root: temp.path);
 
       await isolated(StorageService.secureExistingConfig);
 
@@ -376,19 +289,30 @@ void main() {
         expect(logs, isEmpty);
       });
 
+      test('a 600 file with gitToken still loses that key', () async {
+        await writeExisting(legacyConfig(), mode: '600');
+
+        await isolated(StorageService.secureExistingConfig);
+
+        expect(await config.readAsString(), isNot(contains(_oldToken)));
+        expect(await modeOf(config), '600');
+      });
+
       test('a clean 600 file gets no write and no chmod', () async {
         await writeExisting({'settings': {}, 'unknownKey': 42}, mode: '600');
         final before = await config.readAsBytes();
         // chmod trên path không tồn tại sẽ lỗi và để lại log.
-        io.wrapConfig = (real) => _ObservedFile(real,
-            onWrite: (_) async => writes++,
-            reportedPath: p.join(temp.path, 'missing', _configName));
+        io.wrapConfig = (real) => ObservedFile(real,
+            onWrite: (_, _) async => writes++,
+            reportedPath: p.join(temp.path, 'missing', configFileName));
 
         await isolated(StorageService.secureExistingConfig);
 
         expect(logs, isEmpty);
         expect(writes, 0);
         expect(await config.readAsBytes(), before);
+        // Không lấy khóa: file khóa không hề được tạo.
+        expect(await File(p.join(temp.path, lockFileName)).exists(), isFalse);
       });
     });
 
@@ -446,7 +370,7 @@ void main() {
     test('a save started during its rewrite waits and loses nothing', () async {
       await config.writeAsString(jsonEncode(legacyConfig()));
       Future<void>? save;
-      io.wrapConfig = (real) => _ObservedFile(real, onWrite: (_) async {
+      io.wrapConfig = (real) => ObservedFile(real, onWrite: (_, _) async {
             if (save != null) return;
             // Có khóa: save phải chờ nên hết giờ. Không khóa: save xong trước
             // rồi bị nội dung cũ ghi đè.

@@ -618,7 +618,13 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
             try {
               await notifier.updateProject(old, next);
             } catch (e) {
-              if (identical(current, next)) current = old;
+              if (identical(current, next)) {
+                current = old;
+              } else {
+                // The database was changed meanwhile, on top of [next].
+                httpPending |= old.httpPort != next.httpPort;
+                lpPending |= old.longpollingPort != next.longpollingPort;
+              }
               debugPrint('[OdooProjectsScreen] saving ${old.path} failed: $e');
               if (mounted) _showError(e.toString());
               rethrow;

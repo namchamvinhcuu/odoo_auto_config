@@ -77,8 +77,8 @@ void main() async {
     },
   );
 
-  // Not awaited: another instance may hold the config lock, and that must not
-  // delay the window.
+  // Not awaited: it may wait for another instance's config lock, and that must
+  // not delay the window.
   unawaited(StorageService.secureExistingConfig());
 
   // Watch config file for changes from other instances → reload all providers

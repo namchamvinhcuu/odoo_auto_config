@@ -53,8 +53,7 @@ class OdooConfService {
     final launchLongpollingPort =
         OdooLaunchConfigService.longpollingPortFromArgs(launch.args);
 
-    // `-c` may be relative to the project, the server's working directory.
-    final path = p.normalize(p.join(projectPath, launch.confPath!));
+    final path = p.normalize(launch.confPath!);
     if (!p.isWithin(projectPath, path)) {
       return OdooPortUpdate(
         outsideConf: path,

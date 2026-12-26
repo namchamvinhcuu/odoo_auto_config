@@ -217,8 +217,12 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
   }
 
   Future<void> updateWorkspace(WorkspaceInfo old, WorkspaceInfo updated) async {
-    await StorageService.removeWorkspace(old.path);
+    // addWorkspace replaces by path in one write, so a failed save never drops
+    // the workspace.
     await StorageService.addWorkspace(updated.toJson());
+    if (old.path != updated.path) {
+      await StorageService.removeWorkspace(old.path);
+    }
     await reload();
   }
 
@@ -250,7 +254,6 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
 
   Future<void> toggleFavourite(WorkspaceInfo workspace) async {
     final updated = workspace.copyWith(favourite: !workspace.favourite);
-    await StorageService.removeWorkspace(workspace.path);
     await StorageService.addWorkspace(updated.toJson());
     await reload();
   }

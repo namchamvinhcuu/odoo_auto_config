@@ -87,16 +87,18 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
     return (warning: warning, error: error);
   }
 
-  /// Replace a project (remove old by path, add updated). Used for nginx, edit, etc.
+  /// Replace a project. Used for nginx, edit, etc. addProject replaces by path
+  /// in one write, so a failed save never drops the project.
   Future<void> updateProject(ProjectInfo old, ProjectInfo updated) async {
-    await StorageService.removeProject(old.path);
     await StorageService.addProject(updated.toJson());
+    if (old.path != updated.path) {
+      await StorageService.removeProject(old.path);
+    }
     await reload();
   }
 
   Future<void> toggleFavourite(ProjectInfo project) async {
     final updated = project.copyWith(favourite: !project.favourite);
-    await StorageService.removeProject(project.path);
     await StorageService.addProject(updated.toJson());
     await reload();
   }
