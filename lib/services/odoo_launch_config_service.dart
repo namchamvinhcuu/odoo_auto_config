@@ -83,10 +83,23 @@ class OdooLaunchConfigService {
     if (await launchFile.exists()) {
       try {
         final json = decodeLaunchJson(await launchFile.readAsString());
-        final configs = json['configurations'] as List?;
-        if (configs != null && configs.isNotEmpty) {
-          final config = configs.first as Map<String, dynamic>;
-          python = config['python']?.toString();
+        final configs = (json['configurations'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        if (configs.isNotEmpty) {
+          // VSCode may list others first, such as "Python: Current File".
+          final config = configs.firstWhere(
+            (c) => (c['program'] ?? '').toString().endsWith('odoo-bin'),
+            orElse: () => configs.first,
+          );
+          final interpreter = config['python']?.toString();
+          if (interpreter != null) {
+            python = _resolveWorkspace(interpreter, projectPath);
+            // `venv/bin/python` is in the project, `python3` is on the PATH.
+            if (python.contains(RegExp(r'[/\\]'))) {
+              python = p.join(projectPath, python);
+            }
+          }
           final program = config['program']?.toString();
           if (program != null) {
             odooBin = _resolveWorkspace(program, projectPath);
@@ -141,13 +154,13 @@ class OdooLaunchConfigService {
   }
 
   static int? httpPortFromArgs(List<String> args) =>
-      int.tryParse(_argValue(args, const ['--http-port', '-p']) ?? '');
+      int.tryParse(argValue(args, const ['--http-port', '-p']) ?? '');
 
   static int? longpollingPortFromArgs(List<String> args) => int.tryParse(
-      _argValue(args, const ['--gevent-port', '--longpolling-port']) ?? '');
+      argValue(args, const ['--gevent-port', '--longpolling-port']) ?? '');
 
   /// Value of an option, any of [names], given as `name value` or `name=value`.
-  static String? _argValue(List<String> args, List<String> names) {
+  static String? argValue(List<String> args, List<String> names) {
     for (var i = 0; i < args.length; i++) {
       for (final name in names) {
         if (args[i].startsWith('$name=')) {
@@ -174,7 +187,7 @@ class OdooLaunchConfigService {
       value.replaceAll(r'${workspaceFolder}', projectPath);
 
   static String? _confFromArgs(List<String> args) =>
-      _argValue(args, const ['--config', '-c']);
+      argValue(args, const ['--config', '-c']);
 
   static Future<String?> _firstExisting(List<String> candidates) async {
     for (final c in candidates) {

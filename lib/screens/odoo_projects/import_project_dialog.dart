@@ -1,11 +1,10 @@
-import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
-import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
+import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 
@@ -77,27 +76,29 @@ class _ImportProjectDialogState extends State<ImportProjectDialog> {
   }
 
   Future<void> _autoDetectFromConf(String projectPath) async {
-    for (final confPath in OdooLaunchConfigService.confCandidates(projectPath)) {
-      final file = File(confPath);
-      if (await file.exists()) {
-        final content = await file.readAsString();
-        final httpMatch =
-            RegExp(r'http_port\s*=\s*(\d+)').firstMatch(content);
-        final lpMatch =
-            RegExp(r'(?:longpolling_port|gevent_port)\s*=\s*(\d+)')
-                .firstMatch(content);
-
-        setState(() {
-          if (httpMatch != null) {
-            _httpPortController.text = httpMatch.group(1)!;
-          }
-          if (lpMatch != null) {
-            _lpPortController.text = lpMatch.group(1)!;
-          }
-          _autoDetected = true;
-        });
-        return;
-      }
+    // The ports of a folder chosen before are not this one's.
+    if (_autoDetected) {
+      setState(() => _autoDetected = false);
+      await _suggestPorts();
+    }
+    try {
+      final ports = await OdooConfService.readPorts(projectPath);
+      if (!mounted || projectPath != _projectPath) return;
+      if (ports.http == null && ports.longpolling == null) return;
+      setState(() {
+        if (ports.http != null) _httpPortController.text = '${ports.http}';
+        if (ports.longpolling != null) {
+          _lpPortController.text = '${ports.longpolling}';
+        }
+        _autoDetected = true;
+      });
+    } catch (e) {
+      debugPrint('[ImportProjectDialog] ports of $projectPath: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(context.l10n.odooConfReadFailed(e.toString())),
+        backgroundColor: Colors.red,
+      ));
     }
   }
 

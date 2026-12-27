@@ -4,11 +4,12 @@ import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
-import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/postgres_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'create_db_dialog.dart';
+import 'project_database.dart';
 
 class ProjectInfoDialog extends StatefulWidget {
   final ProjectInfo project;
@@ -50,13 +51,7 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
   late final TextEditingController _lpPortController;
   final _gitOrgController = TextEditingController();
   List<String>? _databases;
-  String? _pythonPath;
-  String? _odooBinPath;
-  String? _confPath;
-  String _dbUser = 'odoo';
-  int? _dbPort; // db_port from odoo.conf — picks which Postgres container to query
-  String? _dbLoadError; // last psql failure while listing databases
-  late final Future<void> _pathsReady;
+  Object? _dbLoadError; // last failure while listing databases
   bool _editing = false;
   String? _gitScriptPath;
 
@@ -71,8 +66,7 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
     _dbNameController.text = proj.name
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9_]'), '_');
-    _pathsReady = _detectPaths();
-    _loadDatabases(); // waits for _pathsReady before querying Postgres
+    _loadDatabases();
     _loadGitConfig(proj.path);
   }
 
@@ -111,86 +105,44 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
     }
   }
 
-  Future<void> _detectPaths() async {
-    final projPath = widget.project.path;
-
-    // Try to find odoo.conf and parse DB settings
-    for (final candidate in OdooLaunchConfigService.confCandidates(projPath)) {
-      if (await File(candidate).exists()) {
-        _confPath = candidate;
-        // Parse db_user, db_host, db_port from conf
-        try {
-          final content = await File(candidate).readAsString();
-          final userMatch = RegExp(r'^db_user\s*=\s*(.+)$', multiLine: true).firstMatch(content);
-          if (userMatch != null) _dbUser = userMatch.group(1)!.trim();
-          final portMatch = RegExp(r'^db_port\s*=\s*(\d+)', multiLine: true)
-              .firstMatch(content);
-          if (portMatch != null) _dbPort = int.tryParse(portMatch.group(1)!);
-        } catch (_) {}
-        break;
-      }
-    }
-
-    // Resolve python + odoo-bin from .vscode/launch.json (with fallbacks).
-    final launchConfig = await OdooLaunchConfigService.resolve(projPath);
-    _pythonPath = launchConfig.python;
-    _odooBinPath = launchConfig.odooBin;
-
-    if (mounted) setState(() {});
-  }
-
   Future<void> _loadDatabases() async {
     if (widget.loadDatabasesOverride != null) {
       await widget.loadDatabasesOverride!();
       return;
     }
+    _databases = null;
     _dbLoadError = null;
-    // db_user / db_port come from odoo.conf, parsed by _detectPaths.
-    await _pathsReady.catchError((_) {});
     try {
-      final servers = await PostgresService.detectServers();
-      final dockerServer = PostgresService.pickRunningDockerServer(servers,
-          preferPort: _dbPort);
-      if (dockerServer == null) return;
-
-      final container = dockerServer.containerName!;
-      final docker = await PlatformService.dockerPath;
-      final result = await Process.run(
-        docker,
-        ['exec', container, 'psql', '-U', _dbUser, '-d', 'postgres', '-t', '-A', '-c',
-         "SELECT datname FROM pg_database WHERE datistemplate = false AND datname NOT IN ('postgres') ORDER BY datname;"],
-        runInShell: true,
-      );
-      if (result.exitCode == 0 && mounted) {
-        setState(() {
-          _databases = result.stdout
-              .toString()
-              .split('\n')
-              .map((l) => l.trim())
-              .where((l) => l.isNotEmpty)
-              .toList();
-        });
-      } else if (result.exitCode != 0) {
-        // Container is up but psql failed (e.g. role does not exist): say so
-        // instead of the misleading "no container running".
-        _dbLoadError = '$container: ${result.stderr.toString().trim()}';
-      }
+      final launch = await OdooLaunchConfigService.resolve(widget.project.path);
+      final server = await OdooConfService.dbServer(launch);
+      final container = await PostgresService.containerFor(server);
+      _databases = await PostgresService.listDatabases(container, server.user);
     } catch (e) {
-      _dbLoadError = e.toString();
+      debugPrint(
+          '[ProjectInfoDialog] databases of ${widget.project.path}: $e');
+      _dbLoadError = e;
     }
   }
 
-  void _showCreateDbDialog() {
+  Future<void> _showCreateDbDialog() async {
+    final OdooLaunchConfig launch;
+    final OdooDbServer server;
+    try {
+      launch = await OdooLaunchConfigService.resolve(widget.project.path);
+      server = await OdooConfService.dbServer(launch);
+    } catch (e) {
+      debugPrint(
+          '[ProjectInfoDialog] db settings of ${widget.project.path}: $e');
+      if (mounted) _showProblem(context.l10n.dbFailed(e.toString()));
+      return;
+    }
+    if (!mounted) return;
     AppDialog.show(
       context: context,
       builder: (ctx) => CreateDbDialog(
         defaultName: _dbNameController.text,
-        pythonPath: _pythonPath,
-        odooBinPath: _odooBinPath,
-        confPath: _confPath,
-        dbUser: _dbUser,
-        dbPort: _dbPort,
-        projectPath: widget.project.path,
+        launch: launch,
+        server: server,
         onCreated: (dbName) {
           setState(() => _dbNameController.text = dbName);
           widget.onDbChanged(dbName);
@@ -208,12 +160,10 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
     if (_databases == null || _databases!.isEmpty) {
       if (mounted) {
         final error = _dbLoadError;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(error == null
-                  ? context.l10n.noPostgresContainer
-                  : context.l10n.listDatabasesFailed(error))),
-        );
+        final l10n = context.l10n;
+        _showProblem(error == null
+            ? l10n.noDatabases
+            : l10n.listDatabasesFailed(databaseProblem(l10n, error)));
       }
       return;
     }
@@ -237,26 +187,16 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
     if (selected == null || !mounted) return;
 
     setState(() => _dbNameController.text = selected);
-    await _updateDbFilter(selected);
+    final problem =
+        await linkDatabase(context.l10n, widget.project.path, selected);
     widget.onDbChanged(selected);
+    if (problem != null && mounted) _showProblem(problem);
   }
 
-  Future<void> _updateDbFilter(String dbName) async {
-    if (_confPath == null) return;
-    try {
-      final file = File(_confPath!);
-      var content = await file.readAsString();
-      final regex = RegExp(r'^dbfilter\s*=.*$', multiLine: true);
-      if (regex.hasMatch(content)) {
-        content = content.replaceFirst(regex, 'dbfilter = ^$dbName.*\$');
-      }
-      final dbNameRegex = RegExp(r'^db_name\s*=.*$', multiLine: true);
-      if (dbNameRegex.hasMatch(content)) {
-        content = content.replaceFirst(dbNameRegex, 'db_name = $dbName');
-      }
-      await file.writeAsString(content);
-    } catch (_) {}
-  }
+  void _showProblem(String message) =>
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message), backgroundColor: Colors.red),
+      );
 
   Future<void> _saveChanges() async {
     final newName = _nameController.text.trim();

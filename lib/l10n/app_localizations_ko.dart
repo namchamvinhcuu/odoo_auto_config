@@ -1554,6 +1554,59 @@ class AppLocalizationsKo extends AppLocalizations {
   String get noPostgresContainer => '실행 중인 PostgreSQL Docker 컨테이너 없음';
 
   @override
+  String get dbHostNotSet =>
+      'odoo.conf에 db_host가 없어 Odoo는 Docker 컨테이너가 아니라 이 컴퓨터에 설치된 PostgreSQL에 연결합니다. 컨테이너를 사용하려면 db_host = localhost로 설정하세요.';
+
+  @override
+  String dbOnOtherServer(String name, int port) {
+    return '$port 포트는 Docker 컨테이너가 아닌 다른 PostgreSQL 서버로 연결되며, 그 서버에는 데이터가 있는 데이터베이스 \"$name\"이(가) 이미 있습니다. 해당 데이터베이스는 변경되지 않았고 컨테이너의 데이터베이스는 비어 있습니다. 다른 서버(또는 SSH 터널)를 중지하거나 컨테이너의 포트를 변경하세요.';
+  }
+
+  @override
+  String dbOdooCannotOpen(String error) {
+    return 'Odoo의 Python이 odoo.conf 설정으로 데이터베이스를 열 수 없어 초기화하지 않았습니다: $error. 사용자와 비밀번호를 확인하고, 다른 PostgreSQL이 같은 포트를 사용하는지 확인하세요.';
+  }
+
+  @override
+  String get dbNameInvalid =>
+      '데이터베이스 이름에는 영문자, 숫자, \"_\", \"-\", \".\"만 사용할 수 있습니다(최대 63자, \"-\" 또는 \".\"로 시작할 수 없음).';
+
+  @override
+  String get odooConfDbFixedByLaunchJson =>
+      'odoo.conf를 업데이트했지만 .vscode/launch.json에 데이터베이스(-d 또는 --db-filter)가 지정되어 있어 그 값이 우선합니다';
+
+  @override
+  String get noDatabases => '이 PostgreSQL 서버에는 아직 데이터베이스가 없습니다';
+
+  @override
+  String noPostgresContainerOnPort(int port) {
+    return '이 프로젝트의 db_port인 $port 포트에서 실행 중인 PostgreSQL Docker 컨테이너가 없습니다';
+  }
+
+  @override
+  String dbHostRemote(String host) {
+    return '이 프로젝트의 데이터베이스 서버는 $host에 있습니다. 앱은 이 컴퓨터의 Docker 컨테이너에 있는 데이터베이스만 관리할 수 있습니다.';
+  }
+
+  @override
+  String dbExistsNotEmpty(String name) {
+    return '데이터베이스 \"$name\"에 이미 데이터가 있습니다. 변경된 것은 없습니다. 다시 초기화하면 설정과 admin 비밀번호를 덮어쓰게 됩니다. \"데이터베이스 선택\"에서 선택하거나 다른 이름을 입력하세요.';
+  }
+
+  @override
+  String get odooConfDbLineMissing =>
+      'odoo.conf가 변경되지 않았습니다: db_name 또는 dbfilter 항목이 없습니다';
+
+  @override
+  String get odooConfDbOutsideProject =>
+      'odoo.conf가 변경되지 않았습니다: 서버가 프로젝트 폴더 밖의 파일을 사용합니다. 해당 파일의 db_name을 직접 수정하세요.';
+
+  @override
+  String odooConfReadFailed(String error) {
+    return 'odoo.conf에서 포트를 읽을 수 없음: $error';
+  }
+
+  @override
   String listDatabasesFailed(String error) {
     return '데이터베이스 목록을 가져올 수 없음: $error';
   }

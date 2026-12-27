@@ -324,6 +324,36 @@ void main() {
       expect(snapshot(temp), isEmpty);
       expect(startedIn, isEmpty);
     });
+
+    const labels = [
+      'com.docker.compose.project.working_dir=/other/postgresql',
+      'com.docker.compose.project=postgresql',
+    ];
+    for (final (place, order) in [
+      ('last', labels),
+      ('first', [...labels.reversed]),
+    ]) {
+      test('refuses a container of the same Compose project when the project '
+          'label comes $place', () async {
+        running([
+          jsonEncode({
+            'Image': 'postgres:16-alpine',
+            'Labels': order.join(','),
+            'Names': 'postgresql-db-1',
+            'State': 'running',
+          }),
+        ]);
+
+        await expectLater(
+            init(),
+            throwsA(isA<PostgresContainerExistsException>()
+                .having((e) => e.name, 'name', 'postgresql-db-1')
+                .having((e) => e.folder, 'folder', '/other/postgresql')));
+
+        expect(snapshot(temp), isEmpty);
+        expect(startedIn, isEmpty);
+      });
+    }
   });
 
   group('PgSetupDialog', () {

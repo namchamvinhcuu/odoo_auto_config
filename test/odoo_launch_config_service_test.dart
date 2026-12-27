@@ -74,6 +74,89 @@ void main() {
     });
   });
 
+  group('OdooLaunchConfigService.resolve — chọn cấu hình (Fix C15)', () {
+    const odoo = {
+      'python': r'${workspaceFolder}/venv/bin/python',
+      'program': r'${workspaceFolder}/odoo/odoo-bin',
+      'args': ['-c', r'${workspaceFolder}/dev.conf'],
+    };
+    const currentFile = {
+      'python': '/old/python',
+      'program': r'${file}',
+      'args': ['--other'],
+    };
+
+    for (final (name, configurations, python, program, args) in [
+      (
+        'cấu hình Odoo đứng sau cấu hình khác',
+        [currentFile, odoo],
+        'venv/bin/python',
+        'odoo/odoo-bin',
+        ['-c', 'dev.conf'],
+      ),
+      (
+        'hai cấu hình Odoo → lấy cái đầu',
+        [
+          odoo,
+          {...odoo, 'python': '/second/python'},
+        ],
+        'venv/bin/python',
+        'odoo/odoo-bin',
+        ['-c', 'dev.conf'],
+      ),
+      (
+        'không có cấu hình Odoo → lấy cái đầu',
+        [
+          currentFile,
+          {'program': 'x.py'},
+        ],
+        '/old/python',
+        r'${file}',
+        ['--other'],
+      ),
+    ]) {
+      test(name, () async {
+        await writeFile('.vscode/launch.json',
+            jsonEncode({'configurations': configurations}));
+
+        final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+        // `join` giữ nguyên path tuyệt đối.
+        expect(config.python, p.join(tempDir.path, python));
+        expect(config.odooBin,
+            program == r'${file}' ? program : p.join(tempDir.path, program));
+        expect(config.args, [
+          args.first,
+          for (final conf in args.skip(1)) p.join(tempDir.path, conf),
+        ]);
+      });
+    }
+  });
+
+  // Path tuyệt đối và `${workspaceFolder}` đã có ở các nhóm trên.
+  group('OdooLaunchConfigService.resolve — python tương đối', () {
+    for (final (python, inProject) in [
+      ('venv/bin/python', true),
+      (r'venv\Scripts\python.exe', true),
+      ('python3', false),
+    ]) {
+      test('$python → ${inProject ? 'trong project' : 'giữ nguyên'}', () async {
+        await writeFile(
+            '.vscode/launch.json',
+            jsonEncode({
+              'configurations': [
+                {'python': python},
+              ],
+            }));
+
+        final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+        expect(config.python,
+            inProject ? p.join(tempDir.path, python) : python);
+      });
+    }
+  });
+
   group('OdooLaunchConfigService.resolve — fallback không có launch.json', () {
     test('synthesize command từ odoo/odoo-bin + venv/bin/python + odoo.conf',
         () async {

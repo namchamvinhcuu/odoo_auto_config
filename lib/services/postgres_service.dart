@@ -6,10 +6,66 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'command_runner.dart';
 import 'new_folder.dart';
+import 'odoo_conf_service.dart';
 import 'platform_service.dart';
 import 'storage_service.dart';
 import 'package:odoo_auto_config/models/command_result.dart';
 import 'package:odoo_auto_config/templates/postgres_templates.dart';
+
+/// A project has no `db_host`: Odoo then uses the socket of a server installed
+/// on this machine, never a container.
+class LocalSocketException implements Exception {
+  const LocalSocketException();
+
+  @override
+  String toString() => 'db_host is not set';
+}
+
+class DatabaseNameException implements Exception {
+  const DatabaseNameException();
+
+  @override
+  String toString() => 'Invalid database name';
+}
+
+/// A project's `db_host` is another machine, which the app cannot manage.
+class RemoteDbHostException implements Exception {
+  final String host;
+
+  const RemoteDbHostException(this.host);
+
+  @override
+  String toString() => 'The database server is on $host';
+}
+
+/// No running container serves the project's `db_port`.
+class NoPostgresContainerException implements Exception {
+  final int? port;
+
+  const NoPostgresContainerException(this.port);
+
+  @override
+  String toString() => 'No running PostgreSQL container (port: $port)';
+}
+
+/// The database already holds tables: initializing it would overwrite data.
+class DatabaseInUseException implements Exception {
+  final String name;
+
+  const DatabaseInUseException(this.name);
+
+  @override
+  String toString() => 'Database $name already holds data';
+}
+
+class PostgresCommandException implements Exception {
+  final String message;
+
+  const PostgresCommandException(this.message);
+
+  @override
+  String toString() => message;
+}
 
 /// Docker did not say which containers exist, so creating one is not safe.
 class DockerUnreachableException implements Exception {
@@ -49,6 +105,10 @@ class PostgresStartException implements Exception {
 class PgServerInfo {
   final PgServerSource source;
   final int port;
+
+  /// False when [port] is only the default, because the container cannot be
+  /// reached from this machine.
+  final bool portPublished;
   final bool isReady;
 
   /// Docker-specific fields
@@ -62,6 +122,7 @@ class PgServerInfo {
   const PgServerInfo({
     required this.source,
     required this.port,
+    this.portPublished = true,
     required this.isReady,
     this.containerName,
     this.imageName,
@@ -238,14 +299,15 @@ class PostgresService {
 
   /// Running Docker server to run `psql`/`createdb` in. Several Postgres
   /// containers can run at once; the first one in `docker ps` order is not
-  /// necessarily the project's (its `db_user` role may not exist there), so a
-  /// container whose host port equals the project's `db_port` wins.
+  /// necessarily the project's, so with a known `db_port` only the container on
+  /// that host port counts.
   static PgServerInfo? pickRunningDockerServer(List<PgServerInfo> servers,
       {int? preferPort}) {
     final running = servers
         .where((s) =>
             s.source == PgServerSource.docker &&
             s.containerRunning == true &&
+            s.portPublished &&
             s.containerName != null)
         .toList();
     if (running.isEmpty) return null;
@@ -253,8 +315,82 @@ class PostgresService {
       for (final s in running) {
         if (s.port == preferPort) return s;
       }
+      return null;
     }
     return running.first;
+  }
+
+  /// Name of the running container that holds the databases of [server].
+  /// Throws [LocalSocketException], [RemoteDbHostException] or
+  /// [NoPostgresContainerException].
+  static Future<String> containerFor(OdooDbServer server) async {
+    if (server.usesSocket) throw const LocalSocketException();
+    if (!server.isLocal) throw RemoteDbHostException(server.host);
+    final found =
+        pickRunningDockerServer(await detectServers(), preferPort: server.port);
+    if (found == null) throw NoPostgresContainerException(server.port);
+    return found.containerName!;
+  }
+
+  static const userTableCount = 'SELECT count(*) FROM pg_class c '
+      'JOIN pg_namespace n ON n.oid = c.relnamespace '
+      "WHERE c.relkind IN ('r','p') "
+      "AND n.nspname NOT IN ('pg_catalog','information_schema') "
+      "AND n.nspname NOT LIKE 'pg_toast%';";
+
+  // Odoo splits a name at commas; psql reads `=` and `://` as a connection.
+  static final _databaseName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$');
+
+  static Future<List<String>> listDatabases(
+      String container, String user) async {
+    final names = await _query(
+        container,
+        user,
+        'postgres',
+        'SELECT datname FROM pg_database WHERE datistemplate = false '
+            "AND datname NOT IN ('postgres') ORDER BY datname;");
+    return const LineSplitter()
+        .convert(names)
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty)
+        .toList();
+  }
+
+  /// Creates [name]. Returns false when it already exists but holds no table.
+  /// Throws [DatabaseInUseException] when it holds any, and
+  /// [DatabaseNameException] for a name that Odoo or psql would misread.
+  static Future<bool> createDatabase(
+      String container, String user, String name) async {
+    if (!_databaseName.hasMatch(name)) throw const DatabaseNameException();
+    // Empty, but not the project's: the server itself uses them.
+    if (const {'postgres', 'template0', 'template1'}.contains(name)) {
+      throw DatabaseInUseException(name);
+    }
+    final docker = await PlatformService.dockerPath;
+    final result = await runCommand(docker, [
+      'exec', container, 'createdb', '-U', user, //
+      '--maintenance-db=postgres', '--', name,
+    ]);
+    if (result.isSuccess) return true;
+    if (!result.stderr.contains('already exists')) {
+      throw PostgresCommandException('$container: ${result.stderr}');
+    }
+    final tables = await _query(container, user, name, userTableCount);
+    if (tables != '0') throw DatabaseInUseException(name);
+    return false;
+  }
+
+  static Future<String> _query(
+      String container, String user, String database, String sql) async {
+    final docker = await PlatformService.dockerPath;
+    final result = await runCommand(docker, [
+      'exec', container, 'psql', '-X', '-U', user, '-d', database, //
+      '-t', '-A', '-c', sql,
+    ]);
+    if (!result.isSuccess) {
+      throw PostgresCommandException('$container: ${result.stderr}');
+    }
+    return result.stdout.trim();
   }
 
   static Future<List<PgServerInfo>> detectServers() async {
@@ -265,11 +401,10 @@ class PostgresService {
     return [...results[0], ...results[1]];
   }
 
-  static Future<ProcessResult?> _runWithTimeout(
+  static Future<CommandResult?> _runWithTimeout(
       String exe, List<String> args) async {
     try {
-      return await Process.run(exe, args, runInShell: true)
-          .timeout(_detectTimeout);
+      return await runCommand(exe, args).timeout(_detectTimeout);
     } catch (_) {
       return null;
     }
@@ -309,8 +444,9 @@ class PostgresService {
             // Try to get port from container inspect
             hostPort = await _getContainerPort(
                 docker, (json['Names'] ?? '').toString());
-            hostPort ??= 5432; // default
           }
+          final published = hostPort != null;
+          hostPort ??= 5432; // default
 
           final containerName = (json['Names'] ?? '').toString();
 
@@ -320,6 +456,7 @@ class PostgresService {
           servers.add(PgServerInfo(
             source: PgServerSource.docker,
             port: hostPort,
+            portPublished: published,
             isReady: isReady,
             containerName: containerName,
             imageName: (json['Image'] ?? '').toString(),
@@ -481,12 +618,11 @@ class PostgresService {
   static Future<bool> _checkPgReady(int port) async {
     try {
       final pgReady = await pgIsReadyPath;
-      final result = await Process.run(
+      final result = await runCommand(
         pgReady,
         ['-h', 'localhost', '-p', port.toString(), '-t', '1'],
-        runInShell: true,
       ).timeout(const Duration(seconds: 3));
-      return result.exitCode == 0;
+      return result.isSuccess;
     } catch (_) {
       return false;
     }

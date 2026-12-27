@@ -1592,6 +1592,59 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noPostgresContainer => 'No PostgreSQL Docker container running';
 
   @override
+  String get dbHostNotSet =>
+      'odoo.conf has no db_host, so Odoo looks for a PostgreSQL installed on this machine, not a Docker container. To use the container, set db_host = localhost.';
+
+  @override
+  String dbOnOtherServer(String name, int port) {
+    return 'Port $port leads to another PostgreSQL server than the Docker container, and it already has a database \"$name\" with data. That one was not touched; the one in the container stays empty. Stop the other server (or SSH tunnel), or give the container another port.';
+  }
+
+  @override
+  String dbOdooCannotOpen(String error) {
+    return 'The database was not initialized, because Odoo\'s Python could not open it with the settings in odoo.conf: $error. Check the user and password, and that no other PostgreSQL uses the same port.';
+  }
+
+  @override
+  String get dbNameInvalid =>
+      'Use only letters without accents, digits, \"_\", \"-\" and \".\" in a database name (63 characters at most, not starting with \"-\" or \".\").';
+
+  @override
+  String get odooConfDbFixedByLaunchJson =>
+      'odoo.conf was updated, but .vscode/launch.json sets the database (-d or --db-filter) and wins over it';
+
+  @override
+  String get noDatabases => 'This PostgreSQL server has no database yet';
+
+  @override
+  String noPostgresContainerOnPort(int port) {
+    return 'No running PostgreSQL Docker container on port $port, the db_port of this project';
+  }
+
+  @override
+  String dbHostRemote(String host) {
+    return 'The database server of this project is on $host. The app can only manage databases in a Docker container on this machine.';
+  }
+
+  @override
+  String dbExistsNotEmpty(String name) {
+    return 'Database \"$name\" already holds data. Nothing was changed: initializing it again would overwrite settings and the admin password. Choose it with \"Select Database\", or enter another name.';
+  }
+
+  @override
+  String get odooConfDbLineMissing =>
+      'odoo.conf was not changed: it has no db_name or dbfilter line';
+
+  @override
+  String get odooConfDbOutsideProject =>
+      'odoo.conf was not changed: the server uses one outside the project folder. Set db_name there by hand.';
+
+  @override
+  String odooConfReadFailed(String error) {
+    return 'Cannot read the ports in odoo.conf: $error';
+  }
+
+  @override
   String listDatabasesFailed(String error) {
     return 'Cannot list databases: $error';
   }

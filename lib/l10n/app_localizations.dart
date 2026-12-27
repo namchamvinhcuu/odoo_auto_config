@@ -2872,6 +2872,78 @@ abstract class AppLocalizations {
   /// **'No PostgreSQL Docker container running'**
   String get noPostgresContainer;
 
+  /// No description provided for @dbHostNotSet.
+  ///
+  /// In en, this message translates to:
+  /// **'odoo.conf has no db_host, so Odoo looks for a PostgreSQL installed on this machine, not a Docker container. To use the container, set db_host = localhost.'**
+  String get dbHostNotSet;
+
+  /// No description provided for @dbOnOtherServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Port {port} leads to another PostgreSQL server than the Docker container, and it already has a database \"{name}\" with data. That one was not touched; the one in the container stays empty. Stop the other server (or SSH tunnel), or give the container another port.'**
+  String dbOnOtherServer(String name, int port);
+
+  /// No description provided for @dbOdooCannotOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'The database was not initialized, because Odoo\'s Python could not open it with the settings in odoo.conf: {error}. Check the user and password, and that no other PostgreSQL uses the same port.'**
+  String dbOdooCannotOpen(String error);
+
+  /// No description provided for @dbNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Use only letters without accents, digits, \"_\", \"-\" and \".\" in a database name (63 characters at most, not starting with \"-\" or \".\").'**
+  String get dbNameInvalid;
+
+  /// No description provided for @odooConfDbFixedByLaunchJson.
+  ///
+  /// In en, this message translates to:
+  /// **'odoo.conf was updated, but .vscode/launch.json sets the database (-d or --db-filter) and wins over it'**
+  String get odooConfDbFixedByLaunchJson;
+
+  /// No description provided for @noDatabases.
+  ///
+  /// In en, this message translates to:
+  /// **'This PostgreSQL server has no database yet'**
+  String get noDatabases;
+
+  /// No description provided for @noPostgresContainerOnPort.
+  ///
+  /// In en, this message translates to:
+  /// **'No running PostgreSQL Docker container on port {port}, the db_port of this project'**
+  String noPostgresContainerOnPort(int port);
+
+  /// No description provided for @dbHostRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'The database server of this project is on {host}. The app can only manage databases in a Docker container on this machine.'**
+  String dbHostRemote(String host);
+
+  /// No description provided for @dbExistsNotEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Database \"{name}\" already holds data. Nothing was changed: initializing it again would overwrite settings and the admin password. Choose it with \"Select Database\", or enter another name.'**
+  String dbExistsNotEmpty(String name);
+
+  /// No description provided for @odooConfDbLineMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'odoo.conf was not changed: it has no db_name or dbfilter line'**
+  String get odooConfDbLineMissing;
+
+  /// No description provided for @odooConfDbOutsideProject.
+  ///
+  /// In en, this message translates to:
+  /// **'odoo.conf was not changed: the server uses one outside the project folder. Set db_name there by hand.'**
+  String get odooConfDbOutsideProject;
+
+  /// No description provided for @odooConfReadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot read the ports in odoo.conf: {error}'**
+  String odooConfReadFailed(String error);
+
   /// No description provided for @listDatabasesFailed.
   ///
   /// In en, this message translates to:

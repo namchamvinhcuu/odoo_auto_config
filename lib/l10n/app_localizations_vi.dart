@@ -1581,6 +1581,59 @@ class AppLocalizationsVi extends AppLocalizations {
       'Không có PostgreSQL Docker container đang chạy';
 
   @override
+  String get dbHostNotSet =>
+      'odoo.conf không có db_host nên Odoo sẽ tìm PostgreSQL cài trực tiếp trên máy, không phải Docker container. Muốn dùng container, hãy đặt db_host = localhost.';
+
+  @override
+  String dbOnOtherServer(String name, int port) {
+    return 'Port $port dẫn tới một PostgreSQL khác, không phải Docker container, và ở đó đã có database \"$name\" chứa dữ liệu. Database đó không bị thay đổi; database trong container vẫn trống. Hãy dừng server kia (hoặc SSH tunnel), hoặc đổi port của container.';
+  }
+
+  @override
+  String dbOdooCannotOpen(String error) {
+    return 'Chưa khởi tạo database vì Python của Odoo không mở được nó bằng cấu hình trong odoo.conf: $error. Hãy kiểm tra user, mật khẩu, và xem có PostgreSQL nào khác dùng cùng port không.';
+  }
+
+  @override
+  String get dbNameInvalid =>
+      'Tên database chỉ được dùng chữ không dấu, chữ số, \"_\", \"-\" và \".\" (tối đa 63 ký tự, không bắt đầu bằng \"-\" hoặc \".\").';
+
+  @override
+  String get odooConfDbFixedByLaunchJson =>
+      'Đã cập nhật odoo.conf, nhưng .vscode/launch.json đang đặt sẵn database (-d hoặc --db-filter) và được ưu tiên hơn';
+
+  @override
+  String get noDatabases => 'Máy chủ PostgreSQL này chưa có database nào';
+
+  @override
+  String noPostgresContainerOnPort(int port) {
+    return 'Không có PostgreSQL Docker container nào đang chạy ở port $port, là db_port của project này';
+  }
+
+  @override
+  String dbHostRemote(String host) {
+    return 'Database của project này nằm trên máy chủ $host. App chỉ quản lý được database trong Docker container trên máy này.';
+  }
+
+  @override
+  String dbExistsNotEmpty(String name) {
+    return 'Database \"$name\" đã có dữ liệu. Chưa thay đổi gì: khởi tạo lại sẽ ghi đè cấu hình và mật khẩu admin. Hãy chọn nó bằng \"Chọn Database\", hoặc nhập tên khác.';
+  }
+
+  @override
+  String get odooConfDbLineMissing =>
+      'Chưa đổi odoo.conf: file không có dòng db_name hoặc dbfilter';
+
+  @override
+  String get odooConfDbOutsideProject =>
+      'Chưa đổi odoo.conf: server dùng file nằm ngoài thư mục project. Hãy tự sửa db_name trong file đó.';
+
+  @override
+  String odooConfReadFailed(String error) {
+    return 'Không đọc được port trong odoo.conf: $error';
+  }
+
+  @override
   String listDatabasesFailed(String error) {
     return 'Không đọc được danh sách database: $error';
   }
