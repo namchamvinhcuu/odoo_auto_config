@@ -35,6 +35,7 @@ const _hostsLine = '127.0.0.1\tdemo.x.test\n';
 const _confDir = '/fixture/conf.d';
 final _nginxConf = p.join(_confDir, 'demo.conf');
 final _odooConf = p.join(_projectPath, 'odoo.conf');
+const _configFiles = ['odoo_auto_config.json', 'odoo_auto_config.json.tmp'];
 final _launchPath = p.join(_projectPath, '.vscode', 'launch.json');
 
 class _FakeFile extends Fake implements File {
@@ -87,6 +88,12 @@ class _FakeFile extends Fake implements File {
     if (deleteError case final error?) throw error;
     files.remove(path);
     return this;
+  }
+
+  @override
+  Future<File> rename(String newPath) async {
+    files[newPath] = files.remove(path)!;
+    return _FakeFile(newPath, files);
   }
 }
 
@@ -150,7 +157,7 @@ base class _MemoryIO extends IOOverrides {
   @override
   File createFile(String path) {
     final name = p.basename(path);
-    if (name == 'odoo_auto_config.json' || name == 'hosts' || name == '.lock') {
+    if (_configFiles.contains(name) || name == 'hosts' || name == '.lock') {
       return _FakeFile(name, files);
     }
     if (path == _launchPath) {
@@ -171,6 +178,14 @@ base class _MemoryIO extends IOOverrides {
     if (p.isWithin('/fixture', path)) return _FakeDirectory(path, files);
     blocked.add(path);
     throw StateError('Directory bị chặn trong test: $path');
+  }
+
+  /// `FileSystemEntity.isLink` thật không bao giờ xong trong FakeAsync.
+  @override
+  Future<FileSystemEntityType> fseGetType(String path, bool followLinks) async {
+    if (_configFiles.contains(path)) return FileSystemEntityType.file;
+    blocked.add(path);
+    throw StateError('Path bị chặn trong test: $path');
   }
 }
 
@@ -264,6 +279,10 @@ void main() {
           : '$old$_hostsLine';
       return ok;
     };
+    // Bản thật chạy `sh`: `IOOverrides` không chặn được, nên nó sẽ tạo file thật.
+    final originalCreate = StorageService.createPrivateFile;
+    addTearDown(() => StorageService.createPrivateFile = originalCreate);
+    StorageService.createPrivateFile = (path) async => io.files[path] = '';
     IOOverrides.global = io;
   });
 

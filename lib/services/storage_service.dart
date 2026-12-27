@@ -19,8 +19,13 @@ class StorageService {
     stopConfigWatcher();
     final dir = Directory(_configDir);
     if (!dir.existsSync()) return;
-    _configWatcher = dir.watch(events: FileSystemEvent.modify).listen((event) {
-      if (!event.path.endsWith(_configFileName)) return;
+    // A save renames a temp file onto the config: macOS reports that as a
+    // create, other platforms as a move. Older versions modify it in place.
+    _configWatcher = dir.watch().listen((event) {
+      if (event is FileSystemDeleteEvent) return;
+      final changed =
+          event is FileSystemMoveEvent ? event.destination : event.path;
+      if (changed == null || p.basename(changed) != _configFileName) return;
       // Ignore self-writes (within 1 second of our last write)
       if (DateTime.now().difference(_lastWriteTime).inMilliseconds < 1000) {
         return;
@@ -105,7 +110,7 @@ class StorageService {
   static Future<Map<String, dynamic>> _readConfig() async {
     final file = File(_configPath);
     if (!await file.exists()) return {};
-    final content = await file.readAsString();
+    final content = await _retryOnWindows(file.readAsString);
     if (content.isEmpty) return {};
     try {
       return jsonDecode(content) as Map<String, dynamic>;
@@ -123,16 +128,92 @@ class StorageService {
     }
   }
 
+  /// Writes a temp file, then renames it onto the config: a crash or a full
+  /// disk leaves the previous config intact. Runs under [_synchronized], so one
+  /// fixed temp name is enough.
   static Future<void> _writeConfig(Map<String, dynamic> config) async {
     final file = File(_configPath);
     await file.parent.create(recursive: true);
     // Older versions kept a second plain-text copy of the GitHub token here.
     (config['settings'] as Map<String, dynamic>?)?.remove('gitToken');
-    _lastWriteTime = DateTime.now(); // Mark self-write to ignore in watcher
-    await _restrictToOwner(file);
-    await file.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(config),
-    );
+    // Renaming onto a symlink would replace the link, not its target.
+    var target = file.path;
+    if (await FileSystemEntity.isLink(target)) {
+      if (!await file.exists()) await file.create(); // creates its target
+      target = await file.resolveSymbolicLinks();
+    }
+    final temp = File('$target.tmp');
+    try {
+      await createPrivateFile(temp.path);
+      await temp.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(config),
+        flush: true,
+      );
+      await _keepUnreadable(File(target));
+      await _retryOnWindows(() {
+        _lastWriteTime = DateTime.now(); // Mark self-write to ignore in watcher
+        return temp.rename(target);
+      });
+    } catch (_) {
+      try {
+        await temp.delete();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  /// [_readConfig] treats a config that is not valid JSON (a typo in a manual
+  /// edit, a crash of an older version) as empty, so the save that follows would
+  /// wipe it. Moves it aside instead; if that fails, so does the save.
+  static Future<void> _keepUnreadable(File file) async {
+    if (!await file.exists()) return;
+    final content = await _retryOnWindows(file.readAsString);
+    if (content.trim().isEmpty) return;
+    try {
+      jsonDecode(content);
+    } on FormatException {
+      final time = DateTime.now().toIso8601String().replaceAll(':', '-');
+      final kept = '${file.path}.corrupt-$time';
+      await _restrictToOwner(file);
+      await _retryOnWindows(() => file.rename(kept));
+      debugPrint('[StorageService] unreadable config kept as $kept');
+    }
+  }
+
+  /// Creates [path] empty and readable by the owner only, from its first moment:
+  /// a chmod after creation leaves a gap in which another user can open it and
+  /// read what is written later. Throws rather than expose the config's tokens
+  /// and passwords. Replaceable because tests cannot redirect a process.
+  @visibleForTesting
+  static Future<void> Function(String path) createPrivateFile =
+      _createPrivateFile;
+
+  static Future<void> _createPrivateFile(String path) async {
+    if (Platform.isWindows) return;
+    // `rm`: someone may still hold a leftover file open. `set -C`: do not reuse
+    // a file created in between. `chmod`: a default ACL on a Linux folder
+    // overrides the umask.
+    const script =
+        r'rm -f -- "$1" && umask 077 && set -C && : > "$1" && chmod 600 "$1"';
+    final result = await Process.run('sh', ['-c', script, 'sh', path]);
+    if (result.exitCode != 0) {
+      throw FileSystemException(
+          'Cannot create a private file: ${result.stderr}', path);
+    }
+  }
+
+  /// On Windows a file cannot be opened while another window replaces it, nor
+  /// replaced while another window has it open.
+  static Future<T> _retryOnWindows<T>(Future<T> Function() fn) async {
+    final waited = Stopwatch()..start();
+    while (true) {
+      try {
+        return await fn();
+      } on FileSystemException {
+        if (!Platform.isWindows || waited.elapsed.inSeconds >= 1) rethrow;
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+    }
   }
 
   /// Applies what [_writeConfig] guarantees to a config saved by an older
@@ -167,13 +248,11 @@ class StorageService {
     return (await file.stat()).mode & groupAndOthers != 0;
   }
 
-  /// The config holds tokens and database passwords in plain text. Runs before
-  /// the write so they never land in a file other users can read. A failure is
-  /// only logged: saving matters more.
+  /// For a config saved by an older version; [_writeConfig] always creates a
+  /// private file. A failure is only logged: the next save fixes it.
   static Future<void> _restrictToOwner(File file) async {
     if (Platform.isWindows) return;
     try {
-      if (!await file.exists()) await file.create();
       if (!await _isExposed(file)) return;
       final result = await Process.run('chmod', ['600', file.path]);
       if (result.exitCode != 0) {
