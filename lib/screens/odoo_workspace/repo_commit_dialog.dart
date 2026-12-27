@@ -4,6 +4,7 @@ import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/services/git_discard_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
+import 'package:odoo_auto_config/services/git_status_parser.dart';
 import 'package:odoo_auto_config/widgets/discard_confirm_dialog.dart';
 import 'repo_create_pr_dialog.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
@@ -33,7 +34,12 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
   bool _done = false;
   bool _pushAfterCommit = true;
   String _currentBranch = '';
+
+  /// Each entry: {'change': GitFileChange, 'selected': true}
   List<Map<String, dynamic>> _changedFiles = [];
+
+  /// The folder the paths in [_changedFiles] are relative to.
+  late String _root = widget.repoPath;
 
   bool get _isMainBranch =>
       _currentBranch == 'main' || _currentBranch == 'master';
@@ -78,30 +84,17 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
         _currentBranch = (branchResult.stdout as String).trim();
       }
 
-      final result = await runGit(
-        ['status', '--porcelain'],
-        workingDir: widget.repoPath,
-      );
+      final status = await GitStatusParser.load(widget.repoPath);
       if (!mounted) return;
-      final output = (result.stdout as String).trimRight();
-      if (output.isEmpty) {
-        setState(() {
-          _changedFiles = [];
-          _loading = false;
-        });
-        return;
-      }
-      final files = <Map<String, dynamic>>[];
-      for (final line in output.split('\n')) {
-        if (line.length < 4) continue;
-        final status = line.substring(0, 2).trim();
-        var file = line.substring(3);
-        if (status.isEmpty || file.isEmpty) continue;
-        if (file.contains(' -> ')) file = file.split(' -> ').last;
-        files.add({'status': status, 'file': file, 'selected': true});
+      if (status.error != null) {
+        _addLine('\x1B[0;31m[-] ${status.error}\x1B[0m');
       }
       setState(() {
-        _changedFiles = files;
+        _root = status.root;
+        _changedFiles = [
+          for (final change in status.changes)
+            {'change': change, 'selected': true},
+        ];
         _loading = false;
       });
     } catch (e) {
@@ -128,10 +121,7 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
   Future<void> _discard() async {
     final items = _changedFiles
         .where((f) => f['selected'] == true)
-        .map((f) => DiscardItem(
-              status: f['status'] as String,
-              file: f['file'] as String,
-            ))
+        .map((f) => f['change'] as GitFileChange)
         .toList();
     if (items.isEmpty) return;
 
@@ -148,7 +138,7 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
     );
     try {
       final outcome = await GitDiscardService.discard(
-        repoPath: widget.repoPath,
+        root: _root,
         items: items,
       );
       if (!mounted) return;
@@ -157,6 +147,9 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
       }
       for (final f in outcome.deleted) {
         _addLine('\x1B[0;32m[+] deleted: $f\x1B[0m');
+      }
+      for (final f in outcome.kept) {
+        _addLine('\x1B[0;32m[+] deleted: $f (ignored files stay)\x1B[0m');
       }
       for (final e in outcome.errors) {
         _addLine('\x1B[0;31m[-] $e\x1B[0m');
@@ -177,18 +170,18 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
 
     final selectedFiles =
         _changedFiles.where((f) => f['selected'] == true).toList();
-    final filePaths =
-        selectedFiles.map((f) => f['file'] as String).toList();
+    final filePaths = selectedFiles
+        .map((f) => f['change'] as GitFileChange)
+        .where((c) => !c.isStagedDeletion)
+        .map((c) => c.path)
+        .toList();
     final message = _messageController.text.trim();
 
     try {
       _addLine(
           '\x1B[0;34m> git add (${filePaths.length} files)\x1B[0m');
       for (final file in filePaths) {
-        final addResult = await runGit(
-          ['add', '--', file],
-          workingDir: widget.repoPath,
-        );
+        final addResult = await runGitOnFile(['add'], file: file, root: _root);
         if (addResult.exitCode != 0) {
           _addLine('\x1B[0;31m[-] git add failed for: $file\x1B[0m');
           if (mounted) {
@@ -385,8 +378,9 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
                     itemCount: _changedFiles.length,
                     itemBuilder: (ctx, i) {
                       final f = _changedFiles[i];
-                      final status = f['status'] as String;
-                      final file = f['file'] as String;
+                      final change = f['change'] as GitFileChange;
+                      final status = change.status;
+                      final file = change.label;
                       final selected = f['selected'] as bool;
                       return CheckboxListTile(
                         dense: true,
@@ -471,14 +465,12 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
               ],
               if (_logLines.isNotEmpty || _running)
                 Flexible(
-                  child: Flexible(
-                           child: LogOutput(
-                             lines: _logLines,
-                             maxHeight: AppDialog.logHeightSm,
-                             ansiColors: true,
-                             scrollController: _scrollController,
-                           ),
-                         ),
+                  child: LogOutput(
+                    lines: _logLines,
+                    maxHeight: AppDialog.logHeightSm,
+                    ansiColors: true,
+                    scrollController: _scrollController,
+                  ),
                 ),
             ],
             if (_running)

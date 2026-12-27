@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
-import 'package:odoo_auto_config/services/git_discard_service.dart';
+import 'package:odoo_auto_config/services/git_status_parser.dart';
 
 /// Confirm-only dialog. Lists the files that will be discarded and warns the
 /// user that the action is not recoverable. Returns `true` via Navigator.pop
@@ -10,14 +10,15 @@ import 'package:odoo_auto_config/services/git_discard_service.dart';
 /// Open with [AppDialog.show] so it is draggable and non-dismissible on
 /// barrier tap.
 class DiscardConfirmDialog extends StatelessWidget {
-  final List<DiscardItem> items;
+  final List<GitFileChange> items;
 
   const DiscardConfirmDialog({super.key, required this.items});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final untrackedCount = items.where((i) => i.isUntracked).length;
+    final folderCount = items.where((i) => i.isFolder).length;
+    final newFileCount = items.where((i) => i.isNew && !i.isFolder).length;
 
     return AlertDialog(
       title: Row(
@@ -47,10 +48,15 @@ class DiscardConfirmDialog extends StatelessWidget {
                 fontWeight: FontWeight.bold,
               ),
             ),
-            if (untrackedCount > 0) ...[
+            for (final warning in [
+              if (newFileCount > 0)
+                context.l10n.discardUntrackedWarning(newFileCount),
+              if (folderCount > 0)
+                context.l10n.discardFolderWarning(folderCount),
+            ]) ...[
               const SizedBox(height: AppSpacing.xs),
               Text(
-                context.l10n.discardUntrackedWarning(untrackedCount),
+                warning,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: Colors.orange.shade700,
                 ),
@@ -83,14 +89,14 @@ class DiscardConfirmDialog extends StatelessWidget {
                             style: TextStyle(
                               fontFamily: 'monospace',
                               fontWeight: FontWeight.bold,
-                              color: item.isUntracked
+                              color: item.isNew
                                   ? Colors.orange
                                   : theme.colorScheme.primary,
                               fontSize: AppFontSize.md,
                             ),
                           ),
                           TextSpan(
-                            text: item.file,
+                            text: item.label,
                             style: const TextStyle(
                               fontFamily: 'monospace',
                               fontSize: AppFontSize.md,

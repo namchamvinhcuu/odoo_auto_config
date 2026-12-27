@@ -2084,10 +2084,21 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count untracked files',
-      one: '1 untracked file',
+      other: '$count new files',
+      one: '1 new file',
     );
     return '$_temp0 will be permanently deleted from disk.';
+  }
+
+  @override
+  String discardFolderWarning(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new folders',
+      one: '1 new folder',
+    );
+    return '$_temp0 will be permanently deleted with everything inside, except ignored files.';
   }
 
   @override

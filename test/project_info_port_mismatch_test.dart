@@ -260,6 +260,9 @@ void main() {
       arrange(saved: newPorts, inOdoo: inOdoo, inNginx: inNginx);
       await tester.runAsync(() async {
         await openInfo(tester);
+        // Dialog đọc port ở nền, máy bận thì lâu hơn `settle`.
+        await pumpUntil(
+            tester, 'cảnh báo', () => warnings(tester).isNotEmpty);
         expect(warnings(tester), expected);
         await edit(tester);
         expect(warnings(tester), expected);

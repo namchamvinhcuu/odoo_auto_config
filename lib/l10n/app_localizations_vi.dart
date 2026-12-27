@@ -2064,7 +2064,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String discardUntrackedWarning(int count) {
-    return '$count file untracked sẽ bị xóa vĩnh viễn khỏi ổ đĩa.';
+    return '$count file mới sẽ bị xóa vĩnh viễn khỏi ổ đĩa.';
+  }
+
+  @override
+  String discardFolderWarning(int count) {
+    return '$count thư mục mới sẽ bị xóa vĩnh viễn cùng mọi thứ bên trong, trừ các file bị git bỏ qua (ignored).';
   }
 
   @override

@@ -3661,8 +3661,14 @@ abstract class AppLocalizations {
   /// No description provided for @discardUntrackedWarning.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, one{1 untracked file} other{{count} untracked files}} will be permanently deleted from disk.'**
+  /// **'{count, plural, one{1 new file} other{{count} new files}} will be permanently deleted from disk.'**
   String discardUntrackedWarning(int count);
+
+  /// No description provided for @discardFolderWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 new folder} other{{count} new folders}} will be permanently deleted with everything inside, except ignored files.'**
+  String discardFolderWarning(int count);
 
   /// No description provided for @errorPrefix.
   ///

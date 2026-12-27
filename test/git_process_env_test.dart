@@ -15,10 +15,14 @@
 // Nếu ai đó bỏ `environment: kGitEnvironment` hoặc thêm
 // `includeParentEnvironment: false`, các test dưới ĐỎ.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
+import 'package:odoo_auto_config/services/git_service.dart';
+
+import 'support/folders.dart';
 
 /// Chương trình in ra toàn bộ biến môi trường, theo OS.
 ({String exe, List<String> args}) get _envDumper => Platform.isWindows
@@ -44,6 +48,109 @@ void main() {
     expect(kGitEnvironment['GIT_TERMINAL_PROMPT'], '0');
   });
 
+  // Chỉ so dòng của biến đang xét: in cả môi trường ra log là lộ token của máy.
+  String? valueOf(String name, String out) => out
+      .split(RegExp(r'\r?\n'))
+      .where((line) => line.startsWith('$name='))
+      .map((line) => line.substring(name.length + 1))
+      .firstOrNull;
+
+  // Giới hạn tốc độ thấp: server đứng im thì lệnh tự dừng. LANGUAGE: app tìm chữ
+  // tiếng Anh trong output của git.
+  const added = {
+    'GIT_HTTP_LOW_SPEED_LIMIT': '1',
+    'GIT_HTTP_LOW_SPEED_TIME': '300',
+    'LANGUAGE': 'en',
+  };
+  added.forEach((name, value) {
+    test('mọi cách chạy git đều có $name=$value', () async {
+      final dumper = _envDumper;
+      Future<String> output(Process process) =>
+          process.stdout.transform(systemEncoding.decoder).join();
+
+      final run = await runGit(dumper.args,
+          workingDir: tmp.path, executable: dumper.exe);
+      final started = await output(await startGit(dumper.args,
+          workingDir: tmp.path, executable: dumper.exe));
+      final inCurrentDir = await output(
+          await startGitInCurrentDir(dumper.args, executable: dumper.exe));
+
+      expect({
+        'runGit': valueOf(name, run.stdout as String),
+        'startGit': valueOf(name, started),
+        'startGitInCurrentDir': valueOf(name, inCurrentDir),
+      }, {
+        'runGit': value,
+        'startGit': value,
+        'startGitInCurrentDir': value,
+      });
+    });
+  });
+
+  // Vài lệnh khác cần mẫu như `:/`: thêm biến này cho mọi lệnh thì chúng lặng lẽ
+  // không tìm thấy gì.
+  test('literal pathspecs chỉ có khi lệnh đó yêu cầu', () async {
+    expect(kLiteralPathspecs, {'GIT_LITERAL_PATHSPECS': '1'});
+    expect(kGitEnvironment, isNot(contains('GIT_LITERAL_PATHSPECS')));
+
+    final dumper = _envDumper;
+    Future<String?> run(Map<String, String>? environment) async => valueOf(
+        'GIT_LITERAL_PATHSPECS',
+        (await runGit(dumper.args,
+                workingDir: tmp.path,
+                executable: dumper.exe,
+                environment: environment))
+            .stdout as String);
+    expect(await run(kLiteralPathspecs), '1');
+    expect(await run(null), isNull);
+  });
+
+  group('runGitOnFile', () {
+    // Script này chỉ in các biến đang xét, không in cả môi trường.
+    test('đưa cho git đúng tên file, sau `--`, với đủ môi trường', () async {
+      final root = Directory('${tmp.path}/repo')..createSync();
+      final git = writeScript('${tmp.path}/git', r'''
+printf '%s\0' "$(pwd -P)" "prompt=$GIT_TERMINAL_PROMPT" \
+  "limit=$GIT_HTTP_LOW_SPEED_LIMIT" "time=$GIT_HTTP_LOW_SPEED_TIME" \
+  "language=$LANGUAGE" "literal=$GIT_LITERAL_PATHSPECS" \
+  "path=${PATH:+inherited}" "$@"''');
+      GitService.debugOverrideCachedGitPath(git);
+      addTearDown(() => GitService.debugOverrideCachedGitPath(null));
+
+      for (final file in const [
+        'R&D.txt', '-rf', '--', '*', '[x]', ':(top)x', r'$HOME', '`x`', //
+        ' two  spaces ', '"q"', "it's", 'two\nlines', r'back\slash', '100%PATH%',
+        'a;b', 'a^b', 'a|b>c', 'tài liệu', '',
+      ]) {
+        final result =
+            await runGitOnFile(['rm', '-q', '-f'], file: file, root: root.path);
+        expect((result.stdout as String).split('\x00'), [
+          root.resolveSymbolicLinksSync(), //
+          'prompt=0', 'limit=1', 'time=300', 'language=en', 'literal=1',
+          'path=inherited', 'rm', '-q', '-f', '--', file, '',
+        ]);
+      }
+    });
+
+    // Một shell sẽ trả về mã 127 thay vì ném lỗi. Trên Windows `cmd.exe` đọc
+    // `R&D.txt` thành hai lệnh, nên ở đây không được có shell.
+    test('không đi qua shell', () async {
+      GitService.debugOverrideCachedGitPath('${tmp.path}/no-such-git');
+      addTearDown(() => GitService.debugOverrideCachedGitPath(null));
+      await expectLater(runGitOnFile(['add'], file: 'a', root: tmp.path),
+          throwsA(isA<ProcessException>()));
+      expect((await runGit(['add'], workingDir: tmp.path)).exitCode, 127,
+          reason: 'mốc so sánh: runGit có shell');
+    }, testOn: '!windows');
+  });
+
+  test('runGit giải mã stdout theo encoding được truyền', () async {
+    final git = writeScript('${tmp.path}/git', r"printf '\351'");
+    final result = await runGit([],
+        workingDir: tmp.path, executable: git, stdoutEncoding: latin1);
+    expect(result.stdout, 'é');
+  });
+
   test('runGit truyền GIT_TERMINAL_PROMPT=0 xuống process con', () async {
     // Arrange
     final dumper = _envDumper;
@@ -57,7 +164,7 @@ void main() {
 
     // Assert
     final out = result.stdout as String;
-    expect(out, contains('GIT_TERMINAL_PROMPT=0'),
+    expect(valueOf('GIT_TERMINAL_PROMPT', out), '0',
         reason: 'thiếu env này ⇒ git treo chờ credential và dialog không đóng '
             'được (nút close bị disable khi process còn chạy)');
     expect(_hasParentEnv(out), isTrue,
@@ -79,7 +186,7 @@ void main() {
     await process.exitCode;
 
     // Assert
-    expect(out, contains('GIT_TERMINAL_PROMPT=0'));
+    expect(valueOf('GIT_TERMINAL_PROMPT', out), '0');
     expect(_hasParentEnv(out), isTrue);
   });
 
@@ -99,7 +206,7 @@ void main() {
 
     // Assert — clone repo private là đúng ca dễ prompt nhất, nên nhánh này
     // không được hở.
-    expect(out, contains('GIT_TERMINAL_PROMPT=0'));
+    expect(valueOf('GIT_TERMINAL_PROMPT', out), '0');
     expect(_hasParentEnv(out), isTrue);
   });
 

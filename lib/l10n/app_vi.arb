@@ -671,7 +671,8 @@
   "discardAction": "Discard",
   "discardConfirmMessage": "Các file sau sẽ bị discard ({count} file):",
   "discardWarning": "Hành động này không thể hoàn tác.",
-  "discardUntrackedWarning": "{count} file untracked sẽ bị xóa vĩnh viễn khỏi ổ đĩa.",
+  "discardUntrackedWarning": "{count} file mới sẽ bị xóa vĩnh viễn khỏi ổ đĩa.",
+  "discardFolderWarning": "{count} thư mục mới sẽ bị xóa vĩnh viễn cùng mọi thứ bên trong, trừ các file bị git bỏ qua (ignored).",
 
   "errorPrefix": "Lỗi: {error}",
   "updateUpToDate": "v{version} — đã là phiên bản mới nhất",

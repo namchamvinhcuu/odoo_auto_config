@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'git_service.dart';
 
@@ -17,7 +18,43 @@ import 'git_service.dart';
 /// Documented exception: the `git --version` probes in `GitService` stay outside
 /// these helpers. They run before we know whether git exists or where it lives,
 /// touch no repo and no network, and so cannot prompt for anything.
-const Map<String, String> kGitEnvironment = {'GIT_TERMINAL_PROMPT': '0'};
+///
+/// The low-speed limit ends a transfer over http that stands still for 5 minutes;
+/// without it a stalled server locks the dialog for good. Not shorter: a server
+/// that is still preparing a big clone may be silent for a while. It does not
+/// cover ssh remotes.
+///
+/// `LANGUAGE`: some callers look for English words in git's output.
+const Map<String, String> kGitEnvironment = {
+  'GIT_TERMINAL_PROMPT': '0',
+  'GIT_HTTP_LOW_SPEED_LIMIT': '1',
+  'GIT_HTTP_LOW_SPEED_TIME': '300',
+  'LANGUAGE': 'en',
+};
+
+/// Without it a folder called `[x]` is a pattern that also matches `x`.
+///
+/// Never add it to [kGitEnvironment]: other commands use patterns like `:/`.
+const Map<String, String> kLiteralPathspecs = {'GIT_LITERAL_PATHSPECS': '1'};
+
+/// Run a git command on exactly one [file] that `git status` listed, given
+/// relative to [root].
+///
+/// No shell: on Windows `cmd.exe` would read a name like `R&D.txt` as two
+/// commands, and git would work on another file.
+Future<ProcessResult> runGitOnFile(
+  List<String> command, {
+  required String file,
+  required String root,
+}) async {
+  return Process.run(
+    await GitService.gitPath,
+    [...command, '--', file],
+    workingDirectory: root,
+    runInShell: false,
+    environment: {...kGitEnvironment, ...kLiteralPathspecs},
+  );
+}
 
 /// Run a git command to completion.
 ///
@@ -41,6 +78,7 @@ Future<ProcessResult> runGit(
   required String workingDir,
   String? executable,
   Map<String, String>? environment,
+  Encoding stdoutEncoding = systemEncoding,
 }) async {
   // Caller [environment] goes AFTER kGitEnvironment so it can override it.
   // Use it for secrets (see GitTokenService.authEnv) — never put them in args.
@@ -50,6 +88,7 @@ Future<ProcessResult> runGit(
     workingDirectory: workingDir,
     runInShell: true,
     environment: {...kGitEnvironment, ...?environment},
+    stdoutEncoding: stdoutEncoding,
   );
 }
 

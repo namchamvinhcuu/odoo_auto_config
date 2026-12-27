@@ -671,7 +671,8 @@
   "discardAction": "Discard",
   "discardConfirmMessage": "다음 {count}개 파일의 변경 사항이 폐기됩니다:",
   "discardWarning": "이 작업은 취소할 수 없습니다.",
-  "discardUntrackedWarning": "추적되지 않은 파일 {count}개가 디스크에서 영구적으로 삭제됩니다.",
+  "discardUntrackedWarning": "새 파일 {count}개가 디스크에서 영구적으로 삭제됩니다.",
+  "discardFolderWarning": "새 폴더 {count}개가 무시된(ignored) 파일을 제외한 모든 내용과 함께 영구적으로 삭제됩니다.",
 
   "errorPrefix": "오류: {error}",
   "updateUpToDate": "v{version} — 최신 버전입니다",

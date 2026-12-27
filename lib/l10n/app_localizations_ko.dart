@@ -2034,7 +2034,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String discardUntrackedWarning(int count) {
-    return '추적되지 않은 파일 $count개가 디스크에서 영구적으로 삭제됩니다.';
+    return '새 파일 $count개가 디스크에서 영구적으로 삭제됩니다.';
+  }
+
+  @override
+  String discardFolderWarning(int count) {
+    return '새 폴더 $count개가 무시된(ignored) 파일을 제외한 모든 내용과 함께 영구적으로 삭제됩니다.';
   }
 
   @override

@@ -771,6 +771,38 @@ void main() {
     });
   });
 
+  // Whitelist tha cả git_process.dart, nên các lần gọi trong đó được liệt kê ở đây.
+  // Không shell chỉ dành cho lệnh nhận tên file: trên Windows `cmd.exe` đọc
+  // `R&D.txt` thành hai lệnh. Test chạy thật không thấy được điều đó trên macOS.
+  test('git_process.dart: đúng 4 lần chạy git, chỉ runGitOnFile không có shell',
+      () {
+    final source = stripLineComments(
+        File('lib/services/git_process.dart').readAsStringSync());
+    expect([
+      for (final args in findProcessInvocations(source))
+        '${args[0]} | ${args[1]} | ${namedArg(args, 'runInShell')}',
+    ], [
+      "await GitService.gitPath | [...command, '--', file] | false",
+      for (var i = 0; i < 3; i++)
+        'executable ?? await GitService.gitPath | args | true',
+    ]);
+  });
+
+  test('gọi git không shell ở nơi khác vẫn bị bắt, dù giống runGitOnFile', () {
+    const source = '''
+      await Process.run(
+        await GitService.gitPath,
+        [...command, '--', file],
+        workingDirectory: root,
+        runInShell: false,
+        environment: {...kGitEnvironment, ...kLiteralPathspecs},
+      );
+    ''';
+    const path = 'lib/services/git_discard_service.dart';
+    final site = findRawGitCalls(path, source).single;
+    expect(isWhitelisted(site, source), isFalse);
+  });
+
   test('whitelist vẫn khớp đúng 2 ngoại lệ đã ghi (không rộng hơn)', () async {
     // Arrange — nếu ai đó thêm call-site git thô KHÁC vào git_service.dart,
     // whitelist theo args '--version' sẽ không che nó.
