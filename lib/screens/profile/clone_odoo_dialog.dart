@@ -166,13 +166,15 @@ class _CloneOdooDialogState extends State<CloneOdooDialog> {
       if (!mounted) return;
 
       if (exitCode == 0) {
-        await GitBranchService.ensureOriginFetchesAllBranches(targetDir);
-        await runGit(
-          ['fetch', '--prune', '--quiet', 'origin'],
-          workingDir: targetDir,
-        );
+        // After a shallow clone this would download the history again.
+        final fetchError = _shallowClone
+            ? null
+            : await GitBranchService.fetchAllBranches(targetDir);
         if (!mounted) return;
         setState(() {
+          if (fetchError != null) {
+            _logLines.add('[WARN] ${context.l10n.gitBranchFetchFailed(fetchError)}');
+          }
           _logLines.add('');
           _logLines.add('[+] Odoo $_version.0 cloned successfully!');
           _logLines.add('[+] Path: $targetDir');

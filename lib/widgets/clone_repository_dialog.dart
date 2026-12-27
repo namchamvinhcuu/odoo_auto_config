@@ -247,12 +247,9 @@ class _CloneRepositoryDialogState extends State<CloneRepositoryDialog> {
         return;
       }
 
-      await GitBranchService.ensureOriginFetchesAllBranches(targetDir);
-      await runGit(
-        ['fetch', '--prune', '--quiet', 'origin'],
-        workingDir: targetDir,
-        executable: git,
-      );
+      // After a shallow clone this would download the history again. If it fails
+      // the clone is still complete, and the Branches dialog fetches again.
+      if (!_shallowClone) await GitBranchService.fetchAllBranches(targetDir);
 
       final type = await WorkspaceImportHelper.detectType(targetDir);
       final result = CloneRepositoryResult(

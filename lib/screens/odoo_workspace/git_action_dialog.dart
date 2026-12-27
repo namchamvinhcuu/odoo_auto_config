@@ -200,6 +200,7 @@ class _GitActionDialogState extends State<GitActionDialog> {
     await _listenProcess(process);
     final exitCode = await process.exitCode;
     if (exitCode == 0) {
+      await GitBranchService.rememberPublished(repo.path, repo.branch);
       _addLine('\x1B[0;32m[+] ${repo.name}: published\x1B[0m');
     } else {
       _addLine('\x1B[0;31m[-] ${repo.name}: publish failed\x1B[0m');

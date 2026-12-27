@@ -1923,6 +1923,43 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String gitBranchStaleUnpushed(int count) {
+    return '$count commit chưa có trên remote nào: xóa là mất, trừ khi nhánh khác có giữ';
+  }
+
+  @override
+  String get gitBranchStaleUnknown =>
+      'Không kiểm tra được commit của nhánh này đã có trên remote chưa';
+
+  @override
+  String get gitBranchNoneStale =>
+      'Không có nhánh cũ nào: trừ nhánh đang checkout, mọi nhánh đang theo một nhánh remote thì nhánh remote đó vẫn còn.';
+
+  @override
+  String gitBranchOnlyCopy(int count, String branch) {
+    return '$count commit chỉ có trên \"$branch\". Xóa cả ở máy này lẫn trên remote là mất hẳn.';
+  }
+
+  @override
+  String gitBranchPRUnknown(String branch) {
+    return 'Không kiểm tra được \"$branch\" có pull request đang mở hay không.';
+  }
+
+  @override
+  String gitBranchCopiesUnknown(String branch, String reason) {
+    return 'Không kiểm tra được nhánh khác có giữ các commit của \"$branch\" hay không, có thể mất: $reason';
+  }
+
+  @override
+  String gitBranchFetchFailed(String reason) {
+    return 'Không cập nhật được từ remote nên thông tin về remote đang hiện có thể đã cũ: $reason';
+  }
+
+  @override
+  String get gitBranchShallow =>
+      'Shallow clone: không liệt kê các nhánh khác của remote.';
+
+  @override
   String gitMergeInto(String source, String target) {
     return 'Merge $source into $target';
   }

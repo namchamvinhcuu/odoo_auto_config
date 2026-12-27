@@ -3406,6 +3406,54 @@ abstract class AppLocalizations {
   /// **'Delete {count} branch(es)'**
   String gitBranchDeleteCount(int count);
 
+  /// No description provided for @gitBranchStaleUnpushed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} commit(s) are on no remote: lost unless another branch has them'**
+  String gitBranchStaleUnpushed(int count);
+
+  /// No description provided for @gitBranchStaleUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check whether its commits are on a remote'**
+  String get gitBranchStaleUnknown;
+
+  /// No description provided for @gitBranchNoneStale.
+  ///
+  /// In en, this message translates to:
+  /// **'No stale branches: apart from the one checked out, every branch that follows a remote branch still has it.'**
+  String get gitBranchNoneStale;
+
+  /// No description provided for @gitBranchOnlyCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} commit(s) exist only on \"{branch}\". Deleting it here and on the remote loses them.'**
+  String gitBranchOnlyCopy(int count, String branch);
+
+  /// No description provided for @gitBranchPRUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check whether \"{branch}\" has an open pull request.'**
+  String gitBranchPRUnknown(String branch);
+
+  /// No description provided for @gitBranchCopiesUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check whether other branches have the commits of \"{branch}\", they may be lost: {reason}'**
+  String gitBranchCopiesUnknown(String branch, String reason);
+
+  /// No description provided for @gitBranchFetchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update from the remote, so what is shown about it may be out of date: {reason}'**
+  String gitBranchFetchFailed(String reason);
+
+  /// No description provided for @gitBranchShallow.
+  ///
+  /// In en, this message translates to:
+  /// **'Shallow clone: other branches of the remote are not listed.'**
+  String get gitBranchShallow;
+
   /// No description provided for @gitMergeInto.
   ///
   /// In en, this message translates to:

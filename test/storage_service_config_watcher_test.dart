@@ -329,8 +329,12 @@ void main() {
       await File(configPath).writeAsString('{}');
       startWatcher();
       seen = {};
-      final watcher =
-          temp.watch().listen((event) => seen.add(p.basename(event.path)));
+      final watcher = temp.watch().listen((event) {
+        seen.add(p.basename(event.path));
+        // Linux báo đổi tên là một sự kiện mang cả hai tên, macOS thì không.
+        final target = event is FileSystemMoveEvent ? event.destination : null;
+        if (target != null) seen.add(p.basename(target));
+      });
       addTearDown(watcher.cancel);
       // Chờ tới khi sự kiện thật sự tới nơi, rồi bỏ những gì `setUp` gây ra.
       final ready = File(p.join(temp.path, 'ready'));

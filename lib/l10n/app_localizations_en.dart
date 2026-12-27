@@ -1933,6 +1933,43 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String gitBranchStaleUnpushed(int count) {
+    return '$count commit(s) are on no remote: lost unless another branch has them';
+  }
+
+  @override
+  String get gitBranchStaleUnknown =>
+      'Could not check whether its commits are on a remote';
+
+  @override
+  String get gitBranchNoneStale =>
+      'No stale branches: apart from the one checked out, every branch that follows a remote branch still has it.';
+
+  @override
+  String gitBranchOnlyCopy(int count, String branch) {
+    return '$count commit(s) exist only on \"$branch\". Deleting it here and on the remote loses them.';
+  }
+
+  @override
+  String gitBranchPRUnknown(String branch) {
+    return 'Could not check whether \"$branch\" has an open pull request.';
+  }
+
+  @override
+  String gitBranchCopiesUnknown(String branch, String reason) {
+    return 'Could not check whether other branches have the commits of \"$branch\", they may be lost: $reason';
+  }
+
+  @override
+  String gitBranchFetchFailed(String reason) {
+    return 'Could not update from the remote, so what is shown about it may be out of date: $reason';
+  }
+
+  @override
+  String get gitBranchShallow =>
+      'Shallow clone: other branches of the remote are not listed.';
+
+  @override
   String gitMergeInto(String source, String target) {
     return 'Merge $source into $target';
   }

@@ -723,6 +723,19 @@
       "count": {"type": "int"}
     }
   },
+  "gitBranchStaleUnpushed": "{count} commit(s) are on no remote: lost unless another branch has them",
+  "@gitBranchStaleUnpushed": { "placeholders": { "count": { "type": "int" } } },
+  "gitBranchStaleUnknown": "Could not check whether its commits are on a remote",
+  "gitBranchNoneStale": "No stale branches: apart from the one checked out, every branch that follows a remote branch still has it.",
+  "gitBranchOnlyCopy": "{count} commit(s) exist only on \"{branch}\". Deleting it here and on the remote loses them.",
+  "@gitBranchOnlyCopy": { "placeholders": { "count": { "type": "int" }, "branch": { "type": "String" } } },
+  "gitBranchPRUnknown": "Could not check whether \"{branch}\" has an open pull request.",
+  "@gitBranchPRUnknown": { "placeholders": { "branch": { "type": "String" } } },
+  "gitBranchCopiesUnknown": "Could not check whether other branches have the commits of \"{branch}\", they may be lost: {reason}",
+  "@gitBranchCopiesUnknown": { "placeholders": { "branch": { "type": "String" }, "reason": { "type": "String" } } },
+  "gitBranchFetchFailed": "Could not update from the remote, so what is shown about it may be out of date: {reason}",
+  "@gitBranchFetchFailed": { "placeholders": { "reason": { "type": "String" } } },
+  "gitBranchShallow": "Shallow clone: other branches of the remote are not listed.",
   "gitMergeInto": "Merge {source} into {target}",
   "@gitMergeInto": {
     "placeholders": {

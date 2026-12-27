@@ -131,6 +131,9 @@ class _SimpleGitPushDialogState extends State<SimpleGitPushDialog> {
           if (mounted) _addLine(line);
         });
     final exitCode = await process.exitCode;
+    if (branch != null && exitCode == 0) {
+      await GitBranchService.rememberPublished(widget.projectPath, branch);
+    }
     if (mounted) {
       if (exitCode == 0) {
         _addLine('\x1B[0;32m[+] ${context.l10n.gitPushDone}\x1B[0m');

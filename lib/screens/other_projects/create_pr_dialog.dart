@@ -263,6 +263,10 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
       }
       return;
     }
+    await GitBranchService.rememberPublished(
+      widget.projectPath,
+      widget.currentBranch,
+    );
 
     // Create PR. The push may have taken a while.
     if (!await _isOnShownBranch()) return;

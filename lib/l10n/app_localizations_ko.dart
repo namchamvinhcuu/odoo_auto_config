@@ -1895,6 +1895,41 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String gitBranchStaleUnpushed(int count) {
+    return '커밋 $count개가 어떤 원격에도 없습니다. 다른 브랜치에 없으면 삭제 시 사라집니다';
+  }
+
+  @override
+  String get gitBranchStaleUnknown => '이 브랜치의 커밋이 원격에 있는지 확인하지 못했습니다';
+
+  @override
+  String get gitBranchNoneStale =>
+      '오래된 브랜치가 없습니다. 현재 체크아웃된 브랜치를 제외하고, 원격 브랜치를 따르는 모든 브랜치의 원격 브랜치가 그대로 있습니다.';
+
+  @override
+  String gitBranchOnlyCopy(int count, String branch) {
+    return '커밋 $count개가 \"$branch\"에만 있습니다. 여기와 원격에서 모두 삭제하면 사라집니다.';
+  }
+
+  @override
+  String gitBranchPRUnknown(String branch) {
+    return '\"$branch\"에 열린 Pull Request가 있는지 확인하지 못했습니다.';
+  }
+
+  @override
+  String gitBranchCopiesUnknown(String branch, String reason) {
+    return '다른 브랜치에 \"$branch\"의 커밋이 있는지 확인하지 못했습니다. 사라질 수 있습니다: $reason';
+  }
+
+  @override
+  String gitBranchFetchFailed(String reason) {
+    return '원격에서 업데이트하지 못해 표시된 원격 정보가 오래되었을 수 있습니다: $reason';
+  }
+
+  @override
+  String get gitBranchShallow => 'Shallow clone: 원격의 다른 브랜치는 표시되지 않습니다.';
+
+  @override
   String gitMergeInto(String source, String target) {
     return 'Merge $source into $target';
   }

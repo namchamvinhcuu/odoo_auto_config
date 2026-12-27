@@ -2,51 +2,18 @@
 // request, với một `gh` giả đứng đầu PATH. `gh` thật sẽ tạo pull request thật, nên file
 // này dừng ngay nếu không được mở từ đó.
 
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/screens/odoo_workspace/repo_create_pr_dialog.dart';
 import 'package:odoo_auto_config/screens/other_projects/create_pr_dialog.dart';
-import 'package:odoo_auto_config/services/platform_service.dart';
-import 'package:path/path.dart' as p;
 
+import 'fake_gh.dart';
 import 'git_dialogs.dart';
 import 'git_remote.dart';
 import 'git_repo.dart';
 
-/// App tìm `gh` ở vài chỗ cố định trước, rồi mới tới PATH: ở đây không chỗ nào có.
-base class _OnlyPath extends IOOverrides {
-  @override
-  File createFile(String path) => super.createFile(
-      p.basename(path) == 'gh' ? '/no-such-folder/gh' : path);
-}
-
 void main() {
-  final root = Platform.environment['OAC_GH_ROOT'] ?? '';
-  final log = File(p.join(root, 'gh.log'));
-
-  List<String> created() => log.existsSync()
-      ? [
-          for (final line in log.readAsLinesSync())
-            if (line.startsWith('pr ')) line,
-        ]
-      : [];
-
-  setUp(() async {
-    // Config ở đây là file thật trong HOME, nên HOME cũng phải là thư mục tạm.
-    if (root.isEmpty || Platform.environment['HOME'] != p.join(root, 'home')) {
-      throw StateError('Chỉ chạy từ pr_dialogs_test.dart');
-    }
-    IOOverrides.global = _OnlyPath();
-    if (await PlatformService.ghPath != 'gh') throw StateError('gh thật');
-    final found = Process.runSync('/bin/sh', ['-c', 'command -v gh']);
-    if ((found.stdout as String).trim() != p.join(root, 'bin', 'gh')) {
-      throw StateError('gh thật: ${found.stdout}');
-    }
-    if (log.existsSync()) log.deleteSync();
-  });
-  tearDown(() => IOOverrides.global = null);
+  requireFakeGh();
 
   <String, Widget Function(String path)>{
     'CreatePRDialog': (path) => CreatePRDialog(
@@ -76,12 +43,28 @@ void main() {
           await create(tester);
           expect((await repo.remoteRefs())['refs/heads/work'],
               await repo.sha('refs/heads/work'));
-          expect(created(), [
+          expect(ghPrCalls(), [
             'pr create --base main --title work --body Merge `work` into `main`',
           ]);
           // Dialog không chờ output của git và gh, nên nó có thể tới sau dòng này.
           expect(gitLog(tester), contains('[+] Pull request created!'));
           expect(gitLog(tester), isNot(contains(startsWith('[-]'))));
+        });
+      });
+
+      testWidgets('in a clone of one branch, git then knows it is on origin',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await open(tester);
+          await repo.run([
+            'config', 'remote.origin.fetch', //
+            '+refs/heads/main:refs/remotes/origin/main',
+          ]);
+          await repo.run(['update-ref', '-d', 'refs/remotes/origin/work']);
+          await create(tester);
+          expect((await repo.refs())['refs/remotes/origin/work'],
+              await repo.sha('refs/heads/work'));
+          expect(ghPrCalls(), hasLength(1));
         });
       });
 
@@ -105,14 +88,14 @@ void main() {
             final before = await repo.everything();
             await create(tester);
             expect(await repo.everything(), before);
-            expect(created(), isEmpty);
+            expect(ghPrCalls(), isEmpty);
             expect(gitLog(tester), [
               startsWith('[-] Nothing was done: $reason'),
             ]);
             // Dùng lại được sau khi về đúng nhánh.
             await repo.run(['checkout', '-q', 'work']);
             await create(tester);
-            expect(created(), hasLength(1));
+            expect(ghPrCalls(), hasLength(1));
           });
         });
       }
@@ -126,7 +109,7 @@ void main() {
           expect(await repo.head(), 'refs/heads/dev');
           expect((await repo.remoteRefs())['refs/heads/work'],
               await repo.sha('work'));
-          expect(created(), isEmpty);
+          expect(ghPrCalls(), isEmpty);
           expect(gitLog(tester),
               contains(contains('on branch "dev", not on "work"')));
         });
@@ -150,7 +133,7 @@ void main() {
           await tester.tap(find.text('Continue anyway'));
           await gitIdle(tester);
           expect(await repo.everything(), before);
-          expect(created(), isEmpty);
+          expect(ghPrCalls(), isEmpty);
           expect(gitLog(tester).single, contains('on branch "dev"'));
         });
       });

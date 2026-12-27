@@ -20,7 +20,7 @@ typedef GitPRDialogBuilder =
     Widget Function(String name, String path, String currentBranch);
 
 /// Callback to build a prune dialog that returns branches to delete.
-typedef GitPruneDialogBuilder = Widget Function(List<String> branches);
+typedef GitPruneDialogBuilder = Widget Function(List<StaleBranch> branches);
 
 /// Unified Git Branches dialog used by both Other Projects and Odoo Workspace.
 ///
@@ -68,6 +68,10 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
   int _behindRemote = 0;
   int _aheadRemote = 0;
   bool _hasUpstream = false;
+  bool _onlyClonedBranch = false;
+
+  /// Why the last fetch failed: what is known about origin is then old.
+  String? _fetchError;
 
   @override
   void initState() {
@@ -86,11 +90,12 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
     setState(() => _loading = true);
     if (mounted) context.setDialogRunning(true);
     try {
-      if (fetch) {
-        await GitBranchService.fetchAllBranches(widget.path);
-      }
+      final fetchError = fetch
+          ? await GitBranchService.fetchAllBranches(widget.path)
+          : null;
       final result = await GitBranchService.loadBranches(widget.path);
       if (!mounted) return;
+      if (fetch) _fetchError = fetchError;
       // Empty when it could not be read: keep the name we have.
       final switched = result.current.isNotEmpty && result.current != _current;
       setState(() {
@@ -106,7 +111,12 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
         _behindRemote = result.behindRemote;
         _aheadRemote = result.aheadRemote;
         _hasUpstream = result.hasUpstream;
+        _onlyClonedBranch = result.onlyClonedBranch;
         _loading = false;
+        if (fetchError != null) {
+          _message = context.l10n.gitBranchFetchFailed(fetchError);
+          _isError = true;
+        }
       });
       context.setDialogRunning(false);
       if (switched) widget.onChanged(_current);
@@ -292,101 +302,144 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
     );
     if (confirmed != true || !mounted) return;
 
-    // Check for open PR before allowing remote delete
     if (deleteRemote) {
-      final hasOpenPR = await GitBranchService.hasOpenPR(widget.path, branch);
-      if (!mounted) return;
-      if (hasOpenPR) {
-        setState(() {
-          _message = context.l10n.gitBranchDeleteBlockedByPR(branch);
-          _isError = true;
-        });
-        return;
-      }
+      await _deleteHereAndOnOrigin(branch);
+      return;
     }
 
-    final result = await GitBranchService.deleteBranch(widget.path, branch);
-    if (!mounted) return;
-    if (result.success) {
-      var msg = result.output;
-      if (deleteRemote) {
-        final remoteResult = await GitBranchService.deleteRemoteBranch(
-          widget.path,
-          branch,
-        );
-        if (!mounted) return;
-        msg = remoteResult.success
-            ? '${result.output}\n${remoteResult.output}'
-            : '${result.output}\nRemote: ${remoteResult.output}';
-        setState(() {
-          _message = msg;
-          _isError = !remoteResult.success;
-        });
-      } else {
-        setState(() {
-          _message = msg;
-          _isError = false;
-        });
-      }
-      _loadBranches();
-    } else {
-      if (GitBranchService.isNotFullyMergedError(result.output)) {
-        if (!mounted) return;
-        final force = await AppDialog.show<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Row(
-              children: [
-                Text(ctx.l10n.gitBranchForceDeleteTitle),
-                const Spacer(),
-                AppDialog.closeButton(ctx),
-              ],
-            ),
-            content: Text(ctx.l10n.gitBranchForceDeleteConfirm(branch)),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                style: FilledButton.styleFrom(backgroundColor: Colors.red),
-                child: Text(ctx.l10n.gitBranchForceDelete),
-              ),
-            ],
-          ),
-        );
-        if (force == true && mounted) {
-          final forceResult = await GitBranchService.deleteBranch(
-            widget.path,
-            branch,
-            force: true,
-          );
-          if (mounted) {
-            var msg = forceResult.output;
-            if (forceResult.success && deleteRemote) {
-              final remoteResult = await GitBranchService.deleteRemoteBranch(
-                widget.path,
-                branch,
-              );
-              if (mounted) {
-                msg = remoteResult.success
-                    ? '${forceResult.output}\n${remoteResult.output}'
-                    : '${forceResult.output}\nRemote: ${remoteResult.output}';
-              }
-            }
-            if (mounted) {
-              setState(() {
-                _message = msg;
-                _isError = !forceResult.success;
-              });
-              if (forceResult.success) _loadBranches();
-            }
-          }
-        }
-      } else {
-        setState(() {
-          _message = result.output;
-          _isError = true;
-        });
-      }
+    // Git takes a branch of origin for a copy, also one that is gone by now.
+    final fetchError = _fetchError;
+    if (fetchError != null) {
+      final doubt = context.l10n.gitBranchCopiesUnknown(branch, fetchError);
+      if (!await _confirmForceDelete([doubt]) || !mounted) return;
     }
+
+    var result = await _whileBusy(
+      () => GitBranchService.deleteBranch(widget.path, branch),
+    );
+    if (result == null || !mounted) return;
+    if (!result.success &&
+        GitBranchService.isNotFullyMergedError(result.output)) {
+      final question = context.l10n.gitBranchForceDeleteConfirm(branch);
+      if (!await _confirmForceDelete([question]) || !mounted) return;
+      result = await _whileBusy(
+        () => GitBranchService.deleteBranch(widget.path, branch, force: true),
+      );
+      if (result == null || !mounted) return;
+    }
+    _showResult(result);
+    if (result.success) await _loadBranches();
+  }
+
+  Future<void> _deleteHereAndOnOrigin(String branch) async {
+    final checked = await _whileBusy(() async {
+      final openPR = await GitBranchService.hasOpenPR(widget.path, branch);
+      return (
+        openPR: openPR,
+        copies: openPR == true
+            ? null
+            : await GitBranchService.checkDelete(widget.path, branch),
+      );
+    });
+    if (checked == null || !mounted) return;
+    final copies = checked.copies;
+    if (copies == null) {
+      _showResult((
+        success: false,
+        output: context.l10n.gitBranchDeleteBlockedByPR(branch),
+      ));
+      return;
+    }
+
+    final error = copies.error;
+    final doubts = [
+      if (checked.openPR == null) context.l10n.gitBranchPRUnknown(branch),
+      if (error != null)
+        context.l10n.gitBranchCopiesUnknown(branch, error)
+      else if (copies.onlyCopies > 0)
+        context.l10n.gitBranchOnlyCopy(copies.onlyCopies, branch),
+    ];
+    if (doubts.isNotEmpty && !await _confirmForceDelete(doubts)) return;
+    if (!mounted) return;
+
+    final result = await _whileBusy(() async {
+      // Forced: every commit is on another branch, or the user knows.
+      final here = await GitBranchService.deleteBranch(
+        widget.path,
+        branch,
+        force: true,
+        expected: copies.localSha,
+      );
+      if (!here.success) return here;
+      final there = await GitBranchService.deleteRemoteBranch(
+        widget.path,
+        branch,
+        expected: copies.remoteSha,
+      );
+      return (
+        success: there.success,
+        output: there.success
+            ? '${here.output}\n${there.output}'
+            : '${here.output}\nRemote: ${there.output}',
+      );
+    });
+    if (!mounted) return;
+    if (result != null) _showResult(result);
+    await _loadBranches();
+  }
+
+  Future<bool> _confirmForceDelete(List<String> reasons) async {
+    final force = await AppDialog.show<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Text(ctx.l10n.gitBranchForceDeleteTitle),
+            const Spacer(),
+            AppDialog.closeButton(ctx),
+          ],
+        ),
+        content: SizedBox(
+          width: AppDialog.widthSm,
+          child: Text(reasons.join('\n\n')),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: Text(ctx.l10n.gitBranchForceDelete),
+          ),
+        ],
+      ),
+    );
+    return force == true;
+  }
+
+  /// Runs [action] with the dialog locked. Null when it threw (the reason is on
+  /// screen then) or the dialog is gone.
+  Future<T?> _whileBusy<T>(Future<T> Function() action) async {
+    setState(() {
+      _switching = true;
+      _message = null;
+    });
+    context.setDialogRunning(true);
+    try {
+      final result = await action();
+      if (!mounted) return null;
+      setState(() => _switching = false);
+      context.setDialogRunning(false);
+      return result;
+    } catch (e) {
+      _showError(e);
+      return null;
+    }
+  }
+
+  void _showResult(GitResult result) {
+    setState(() {
+      _message = result.output;
+      _isError = !result.success;
+    });
   }
 
   Future<void> _mergeBranch(String branch) async {
@@ -558,56 +611,42 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
   }
 
   Future<void> _pruneCheck() async {
-    setState(() {
-      _switching = true;
-      _message = null;
-    });
-    context.setDialogRunning(true);
-    final result = await GitBranchService.cleanStaleBranches(
-      widget.path,
-      currentBranch: _current,
+    final stale = await _whileBusy(
+      () => GitBranchService.findStaleBranches(widget.path),
     );
-    if (!mounted) return;
+    if (stale == null || !mounted) return;
 
-    if (result.staleBranches.isEmpty) {
-      setState(() {
-        _switching = false;
-        _message = result.output;
-        _isError = false;
-      });
-      context.setDialogRunning(false);
+    final error = stale.error;
+    if (error != null || stale.branches.isEmpty) {
+      _showResult((
+        success: error == null,
+        output: error == null
+            ? context.l10n.gitBranchNoneStale
+            : context.l10n.gitBranchFetchFailed(error),
+      ));
       return;
     }
 
-    setState(() => _switching = false);
-    context.setDialogRunning(false);
-
-    if (!mounted) return;
-    final toDelete = await AppDialog.show<List<String>>(
+    final toDelete = await AppDialog.show<List<StaleBranch>>(
       context: context,
-      builder: (ctx) => widget.pruneDialogBuilder(result.staleBranches),
+      builder: (ctx) => widget.pruneDialogBuilder(stale.branches),
     );
     if (toDelete == null || toDelete.isEmpty || !mounted) return;
 
-    final deleteResult = await GitBranchService.deleteBranches(
-      widget.path,
-      toDelete,
+    final result = await _whileBusy(
+      () => GitBranchService.deleteBranches(widget.path, toDelete),
     );
-    if (mounted) {
-      setState(() {
-        if (deleteResult.deleted.isNotEmpty) {
-          _message = 'Deleted: ${deleteResult.deleted.join(', ')}';
-          _isError = false;
-        }
-        if (deleteResult.failed.isNotEmpty) {
-          _message =
-              '${_message ?? ''}${_message != null ? '\n' : ''}Failed: ${deleteResult.failed.join(', ')}';
-          _isError =
-              deleteResult.failed.isNotEmpty && deleteResult.deleted.isEmpty;
-        }
-      });
-      _loadBranches();
+    if (!mounted) return;
+    if (result != null) {
+      _showResult((
+        success: result.failed.isEmpty,
+        output: [
+          if (result.deleted.isNotEmpty) 'Deleted: ${result.deleted.join(', ')}',
+          if (result.failed.isNotEmpty) 'Failed: ${result.failed.join(', ')}',
+        ].join('\n'),
+      ));
     }
+    await _loadBranches();
   }
 
   // ── Build helpers ──
@@ -846,7 +885,7 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
           ],
           const SizedBox(width: AppSpacing.sm),
           TextButton.icon(
-            onPressed: _switching ? null : _pruneCheck,
+            onPressed: (_switching || _loading) ? null : _pruneCheck,
             icon: const Icon(Icons.cleaning_services, size: AppIconSize.md),
             label: Text(context.l10n.gitBranchCleanStale),
             style: TextButton.styleFrom(foregroundColor: Colors.orange),
@@ -1095,6 +1134,13 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
                           visualDensity: VisualDensity.compact,
                         ),
                     ],
+                  ),
+                ],
+                if (!_loading && _onlyClonedBranch) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    context.l10n.gitBranchShallow,
+                    style: TextStyle(color: Colors.grey.shade500),
                   ),
                 ],
                 const SizedBox(height: AppSpacing.md),

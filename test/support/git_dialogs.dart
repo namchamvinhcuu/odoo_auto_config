@@ -85,3 +85,22 @@ Future<void> tapAndSettle(WidgetTester tester, Finder button) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
 }
+
+/// Dialog Git Branches đóng được, tức là nó không còn khóa. Đóng luôn.
+Future<void> closeBranchDialog(WidgetTester tester) async {
+  await tapAndSettle(
+      tester,
+      find.descendant(
+          of: find.byType(GitBranchDialog),
+          matching: find.widgetWithIcon(IconButton, Icons.close)));
+  expect(find.byType(GitBranchDialog), findsNothing);
+}
+
+/// Dòng kết quả có [text] trong dialog Git Branches là lỗi (đỏ), không phải tin
+/// thành công (xanh).
+bool shownAsError(WidgetTester tester, String text) =>
+    switch (tester.widget<Text>(find.textContaining(text)).style?.color) {
+      Colors.red => true,
+      Colors.green => false,
+      final other => fail('Màu lạ: $other'),
+    };

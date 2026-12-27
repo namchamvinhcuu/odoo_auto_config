@@ -841,14 +841,11 @@ void main() {
       // Không có tên nhánh.
       'lib/screens/odoo_workspace/publish_modules_dialog.dart | cmd.args',
       "lib/screens/odoo_workspace/publish_modules_dialog.dart | ['remote', 'set-url', 'origin', remoteUrl]",
-      "lib/services/git_branch_service.dart | ['config', '--add', 'remote.origin.fetch', fullRefspec]",
+      "lib/services/git_branch_service.dart | ['config', '--get-all', _fetchKey]",
       "lib/services/git_branch_service.dart | ['rev-parse', '-q', '--verify', entry.key]",
       "lib/services/git_pull_rebase_service.dart | ['rev-parse', '--git-path', name]",
       'lib/services/git_status_parser.dart | args',
-      // Có tên nhánh, còn để lại cho bước 12: sửa xong thì xóa ba dòng này.
-      "lib/services/git_branch_service.dart | ['branch', force ? '-D' : '-d', name]",
-      "lib/services/git_branch_service.dart | ['push', 'origin', '--delete', name]",
-      "lib/services/git_branch_service.dart | ['branch', '-D', branch]",
+      "lib/services/git_branch_service.dart | ['rev-list', '--count', sha, '--not', '--remotes']",
     ]));
   });
 

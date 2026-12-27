@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/services/git_branch_service.dart';
+import 'package:odoo_auto_config/services/git_service.dart';
 import 'package:path/path.dart' as p;
 
 import 'folders.dart';
@@ -100,6 +101,30 @@ extension GitRemote on GitRepo {
   /// Commit cha của [ref].
   Future<List<String>> parents(String ref) async =>
       (await run(['log', '-1', '--format=%P', ref])).trim().split(' ');
+
+  /// Nhánh [branch] biến mất trên origin; repo này chưa biết.
+  Future<void> dropOnRemote(String branch) =>
+      run(['update-ref', '-d', 'refs/heads/$branch'], dir: remotePath());
+
+  /// Từ giờ không tới được origin, cho tới [online].
+  void offline() => Directory(remotePath()).renameSync('${remotePath()}.away');
+
+  void online() => Directory('${remotePath()}.away').renameSync(remotePath());
+
+  /// Clone [args] của origin vào `<temp>/clone`. Qua `file://`, vì git bỏ qua
+  /// `--depth` khi remote là một path. Trả về path của nó.
+  Future<String> cloneOrigin(List<String> args) async {
+    final dir = p.join(temp, 'clone');
+    await run(['clone', '-q', ...args, 'file://${remotePath()}', dir]);
+    return dir;
+  }
+
+  /// Từ giờ `git [command]` của app luôn thất bại với [reason].
+  void breakGit(String command, {String reason = 'fatal: broken'}) =>
+      GitService.debugOverrideCachedGitPath(
+          writeScript(p.join(temp, 'broken', 'git'), '''
+[ "\$1" != '$command' ] || { echo '$reason' >&2; exit 128; }
+exec '$git' "\$@"'''));
 
   /// Hook `sh` của repo này.
   void hook(String name, String body) =>
