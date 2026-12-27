@@ -80,25 +80,22 @@ class ThemeNotifier extends Notifier<ThemeState> {
 
   Future<void> setThemeMode(ThemeMode mode) async {
     state = state.copyWith(themeMode: mode);
-    await _save();
+    await StorageService.updateSettings((settings) {
+      settings['themeMode'] = mode.name;
+    });
   }
 
   Future<void> setSeedColor(Color color) async {
     state = state.copyWith(seedColor: color);
-    await _save();
+    await StorageService.updateSettings((settings) {
+      settings['seedColor'] = color.toARGB32();
+    });
   }
 
   Future<void> setWindowSize(WindowSize ws) async {
     state = state.copyWith(windowSize: ws);
     await StorageService.updateSettings((settings) {
       settings['windowSize'] = ws.name;
-    });
-  }
-
-  Future<void> _save() async {
-    await StorageService.updateSettings((settings) {
-      settings['themeMode'] = state.themeMode.name;
-      settings['seedColor'] = state.seedColor.toARGB32();
     });
   }
 }

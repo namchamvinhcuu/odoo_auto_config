@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+/// [path] is the config itself, or the copy a save made of it ([movedAside]).
+typedef UnreadableConfig = ({String path, bool movedAside});
+
 class StorageService {
   static const _configFileName = 'odoo_auto_config.json';
 
@@ -107,25 +110,101 @@ class StorageService {
     }
   }
 
+  /// The config that [_decode] could not read, for the UI to tell the user why
+  /// the app looks empty. Null when there is none.
+  static final ValueNotifier<UnreadableConfig?> unreadableConfig =
+      ValueNotifier(null);
+
+  /// Copies moved aside that the user has not dismissed yet, newest last.
+  static final List<UnreadableConfig> _keptCopies = [];
+
+  static const _keptCopyMark = '.corrupt-';
+
+  /// The name the copy at [path] had before it was moved aside.
+  static String originalNameOf(String path) {
+    final name = p.basename(path);
+    final mark = name.lastIndexOf(_keptCopyMark);
+    return mark < 0 ? name : name.substring(0, mark);
+  }
+
+  /// Stops reporting the copy at [path]; an older one is reported next.
+  static void dismissKeptCopy(String path) {
+    _keptCopies.removeWhere((copy) => copy.path == path);
+    if (unreadableConfig.value?.path == path) {
+      unreadableConfig.value = _keptCopies.lastOrNull;
+    }
+  }
+
+  @visibleForTesting
+  static void resetUnreadableConfig() {
+    _keptCopies.clear();
+    unreadableConfig.value = null;
+  }
+
+  static const _listSections = [
+    'registered_venvs',
+    'profiles',
+    'projects',
+    'workspaces',
+  ];
+
+  /// Throws a [FormatException] when the file is not UTF-8, not JSON, or has a
+  /// section of the wrong type. A blank file is an empty config. Values inside a
+  /// section are not checked: one bad value must not set the whole file aside.
+  static Map<String, dynamic> _decode(List<int> bytes) {
+    final content = utf8.decode(bytes);
+    if (content.trim().isEmpty) return {};
+    final config = jsonDecode(content);
+    if (config is! Map<String, dynamic>) {
+      throw const FormatException('The config is not a JSON object');
+    }
+    if (config['settings'] is! Map<String, dynamic>?) {
+      throw const FormatException('"settings" is not a JSON object');
+    }
+    for (final key in _listSections) {
+      final section = config[key];
+      if (section == null) continue;
+      if (section is! List || section.any((e) => e is! Map<String, dynamic>)) {
+        throw FormatException('"$key" is not a list of JSON objects');
+      }
+    }
+    return config;
+  }
+
   static Future<Map<String, dynamic>> _readConfig() async {
+    final before = unreadableConfig.value;
     final file = File(_configPath);
-    if (!await file.exists()) return {};
-    final content = await _retryOnWindows(file.readAsString);
-    if (content.isEmpty) return {};
+    if (!await file.exists()) return _readable({});
     try {
-      return jsonDecode(content) as Map<String, dynamic>;
+      return _readable(_decode(await _retryOnWindows(file.readAsBytes)));
+    } on PathNotFoundException {
+      return _readable({}); // a save moved it aside after the check above
     } on FormatException {
       // Another instance may be writing the file concurrently, causing a
       // partial/corrupt read.  Wait briefly and retry once.
       await Future.delayed(const Duration(milliseconds: 100));
       try {
-        final retry = await file.readAsString();
-        if (retry.isEmpty) return {};
-        return jsonDecode(retry) as Map<String, dynamic>;
+        return _readable(_decode(await file.readAsBytes()));
+      } on FormatException {
+        // Loads do not take the lock: a save may have moved the file aside since
+        // it was read, and that newer report must stay.
+        if (unreadableConfig.value == before) {
+          unreadableConfig.value = (path: file.path, movedAside: false);
+        }
+        return {};
       } catch (_) {
         return {};
       }
     }
+  }
+
+  /// The config is fine again, for example after a manual fix. A copy that was
+  /// moved aside still holds the old data, so that report stays or comes back.
+  static Map<String, dynamic> _readable(Map<String, dynamic> config) {
+    if (unreadableConfig.value?.movedAside == false) {
+      unreadableConfig.value = _keptCopies.lastOrNull;
+    }
+    return config;
   }
 
   /// Writes a temp file, then renames it onto the config: a crash or a full
@@ -162,20 +241,21 @@ class StorageService {
     }
   }
 
-  /// [_readConfig] treats a config that is not valid JSON (a typo in a manual
+  /// [_readConfig] treats a config that [_decode] rejects (a typo in a manual
   /// edit, a crash of an older version) as empty, so the save that follows would
   /// wipe it. Moves it aside instead; if that fails, so does the save.
   static Future<void> _keepUnreadable(File file) async {
     if (!await file.exists()) return;
-    final content = await _retryOnWindows(file.readAsString);
-    if (content.trim().isEmpty) return;
+    final bytes = await _retryOnWindows(file.readAsBytes);
     try {
-      jsonDecode(content);
+      _decode(bytes);
     } on FormatException {
       final time = DateTime.now().toIso8601String().replaceAll(':', '-');
-      final kept = '${file.path}.corrupt-$time';
+      final kept = '${file.path}$_keptCopyMark$time';
       await _restrictToOwner(file);
       await _retryOnWindows(() => file.rename(kept));
+      _keptCopies.add((path: kept, movedAside: true));
+      unreadableConfig.value = _keptCopies.last;
       debugPrint('[StorageService] unreadable config kept as $kept');
     }
   }

@@ -83,6 +83,16 @@ class AppLocalizationsKo extends AppLocalizations {
   String get dismiss => '무시';
 
   @override
+  String configUnreadableInPlace(String path) {
+    return '앱이 설정 파일을 읽을 수 없어 프로젝트와 설정이 표시되지 않습니다. 데이터는 $path에 그대로 있습니다. 이 파일을 수정하면(올바른 JSON, UTF-8, 원래 구조) 앱이 자동으로 다시 불러옵니다. 수정하기 전에 앱에서 무언가를 변경하면 파일 이름이 .corrupt 사본으로 바뀝니다.';
+  }
+
+  @override
+  String configUnreadableMovedAside(String path, String name) {
+    return '앱이 설정 파일을 읽을 수 없어 새 파일을 만들었습니다. 이전 데이터는 $path에 있습니다. 복구하려면 폴더를 열어 이 파일을 수정하고(올바른 JSON, UTF-8, 원래 구조) 모든 앱 창을 닫은 다음, 새로 만들어진 $name 파일을 삭제하고 수정한 파일의 이름을 다음과 같이 바꾸세요: $name. 그 이후의 변경 사항은 사라집니다. 이전 파일에는 토큰과 비밀번호가 들어 있으므로 필요 없으면 삭제하세요.';
+  }
+
+  @override
   String get userManual => '사용 설명서';
 
   @override
@@ -1973,6 +1983,10 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get noGitAccountsConfigured => '구성된 Git 계정이 없습니다. 설정 > Git에서 추가하세요.';
+
+  @override
+  String get gitAccountsUnreadable =>
+      '앱이 설정 파일 odoo_auto_config.json의 \"gitAccounts\" 항목을 읽을 수 없습니다. 계정은 그 파일에 그대로 있습니다. 파일에서 이 항목을 수정하세요. 수정하기 전에는 여기에서 계정을 변경할 수 없습니다.';
 
   @override
   String get demoData => '데모 데이터';

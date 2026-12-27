@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
@@ -169,6 +170,9 @@ class ObservedFile extends Fake implements File {
   @override
   Future<String> readAsString({Encoding encoding = utf8}) =>
       _real.readAsString(encoding: encoding);
+
+  @override
+  Future<Uint8List> readAsBytes() => _real.readAsBytes();
 
   @override
   Future<File> writeAsString(String contents,

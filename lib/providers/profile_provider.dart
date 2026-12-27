@@ -38,7 +38,8 @@ class ProfileNotifier extends AsyncNotifier<ProfileState> {
 
   Future<void> refresh() async {
     state = const AsyncLoading();
-    state = AsyncData(await _load());
+    // A failed load must end the loading state, or the screen spins forever.
+    state = await AsyncValue.guard(_load);
   }
 }
 
