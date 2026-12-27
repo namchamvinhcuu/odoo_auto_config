@@ -10,7 +10,8 @@ import 'package:path/path.dart' as p;
 import 'folders.dart';
 
 /// Một repo mới ở `<temp>/repo`. Cho tới hết test, app cũng chạy git qua [git]: một
-/// script không đọc config git của máy và ghi lại môi trường của từng lệnh.
+/// script không đọc config git của máy và ghi lại môi trường của từng lệnh. Index mà
+/// app tự chọn (`GIT_INDEX_FILE`) vẫn được dùng.
 class GitRepo {
   GitRepo._(this.temp, this.git);
 
@@ -33,7 +34,8 @@ class GitRepo {
     });
     File(p.join(temp, 'repo/.keep')).deleteSync();
     final git = writeScript(p.join(temp, 'bin', 'git'), '''
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset GIT_DIR GIT_WORK_TREE
+[ "\$GIT_INDEX_FILE" = '${Platform.environment['GIT_INDEX_FILE'] ?? ''}' ] && unset GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL='$temp/gitconfig' GIT_CONFIG_NOSYSTEM=1
 echo "\$1 literal=\$GIT_LITERAL_PATHSPECS" >> '$temp/env.log'
 exec git "\$@"''');

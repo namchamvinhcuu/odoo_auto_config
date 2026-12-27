@@ -2,9 +2,11 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_commit_service.dart';
 import 'package:odoo_auto_config/services/git_discard_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
 import 'package:odoo_auto_config/services/git_status_parser.dart';
+import 'package:odoo_auto_config/widgets/commit_log.dart';
 import 'package:odoo_auto_config/widgets/discard_confirm_dialog.dart';
 import 'repo_create_pr_dialog.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
@@ -168,59 +170,30 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
     setState(() => _running = true);
     context.setDialogRunning(true);
 
-    final selectedFiles =
-        _changedFiles.where((f) => f['selected'] == true).toList();
-    final filePaths = selectedFiles
+    final ticked = _changedFiles
+        .where((f) => f['selected'] == true)
         .map((f) => f['change'] as GitFileChange)
-        .where((c) => !c.isStagedDeletion)
-        .map((c) => c.path)
         .toList();
     final message = _messageController.text.trim();
 
     try {
-      _addLine(
-          '\x1B[0;34m> git add (${filePaths.length} files)\x1B[0m');
-      for (final file in filePaths) {
-        final addResult = await runGitOnFile(['add'], file: file, root: _root);
-        if (addResult.exitCode != 0) {
-          _addLine('\x1B[0;31m[-] git add failed for: $file\x1B[0m');
-          if (mounted) {
-            setState(() => _running = false);
-            context.setDialogRunning(false);
-          }
-          return;
-        }
-      }
-
-      _addLine('\x1B[0;34m> git commit -m "$message"\x1B[0m');
-      final commitProcess = await startGit(
-        ['commit', '-m', message],
+      _addLine('\x1B[0;34m> git commit -m "$message" '
+          '(${ticked.length} files)\x1B[0m');
+      final outcome = await GitCommitService.commit(
         workingDir: widget.repoPath,
+        message: message,
+        ticked: ticked,
+        onOutput: (line) {
+          if (mounted) _addLine(line);
+        },
       );
-      commitProcess.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) {
-        if (mounted) _addLine(line);
-      });
-      commitProcess.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) {
-        if (mounted) _addLine(line);
-      });
-      final commitExit = await commitProcess.exitCode;
       if (!mounted) return;
-
-      if (commitExit != 0) {
-        _addLine(
-          '\x1B[0;31m[-] ${context.l10n.gitCommitFailed(commitExit)}\x1B[0m',
-        );
+      commitResultLines(context.l10n, outcome).forEach(_addLine);
+      if (!outcome.committed) {
         setState(() => _running = false);
         context.setDialogRunning(false);
         return;
       }
-      _addLine('\x1B[0;32m[+] ${context.l10n.gitCommitDone}\x1B[0m');
 
       if (_pushAfterCommit) {
         _addLine('\x1B[0;34m> git push\x1B[0m');

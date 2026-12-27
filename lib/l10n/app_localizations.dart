@@ -634,6 +634,42 @@ abstract class AppLocalizations {
   /// **'Commit failed with exit code {code}'**
   String gitCommitFailed(int code);
 
+  /// No description provided for @gitCommitConflicts.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing committed, these files still have a conflict: {files}. Resolve it and tick them, or run git add on them in a terminal.'**
+  String gitCommitConflicts(String files);
+
+  /// No description provided for @gitCommitPartialMerge.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing committed: a merge is in progress and can only be committed as a whole. Staged but not ticked: {files}. Tick them too, or unstage them.'**
+  String gitCommitPartialMerge(String files);
+
+  /// No description provided for @gitCommitBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing committed: these deletions have to be committed too, something new has their place: {files}. Tick them as well.'**
+  String gitCommitBlocked(String files);
+
+  /// No description provided for @gitCommitLeftOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Not in this commit: {files}'**
+  String gitCommitLeftOut(String files);
+
+  /// No description provided for @gitCommitOutdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing committed, these files have changed since the list was read: {files}. Refresh the list.'**
+  String gitCommitOutdated(String files);
+
+  /// No description provided for @gitCommitNestedRepo.
+  ///
+  /// In en, this message translates to:
+  /// **'{path} is left out, there is another git repository in it.'**
+  String gitCommitNestedRepo(String path);
+
   /// No description provided for @gitCommitAndPush.
   ///
   /// In en, this message translates to:

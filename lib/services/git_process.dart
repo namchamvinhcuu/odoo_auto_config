@@ -56,6 +56,43 @@ Future<ProcessResult> runGitOnFile(
   );
 }
 
+/// Run a git command with file names or free text, and hand over its output line
+/// by line. Returns the exit code.
+///
+/// No shell, for the same reason as [runGitOnFile]. Lists of files belong in
+/// [input], the standard input: a command line has a maximum length. Do not pass
+/// [kLiteralPathspecs] to a commit, its hooks would get it too.
+Future<int> runGitWithInput(
+  List<String> args, {
+  required String root,
+  String input = '',
+  Map<String, String> environment = const {},
+  required void Function(String line) onOutput,
+}) async {
+  final process = await Process.start(
+    await GitService.gitPath,
+    args,
+    workingDirectory: root,
+    runInShell: false,
+    environment: {...kGitEnvironment, ...environment},
+  );
+  Future<void> read(Stream<List<int>> stream) => stream
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .transform(const LineSplitter())
+      .forEach(onOutput);
+  final output = Future.wait([read(process.stdout), read(process.stderr)]);
+  try {
+    process.stdin.add(utf8.encode(input));
+    await process.stdin.close();
+  } on IOException {
+    // Git ended before it read everything; its exit code and output say why.
+  }
+  final exitCode = await process.exitCode;
+  // A program that a hook left running can keep the output open.
+  await output.timeout(const Duration(seconds: 2), onTimeout: () => const []);
+  return exitCode;
+}
+
 /// Run a git command to completion.
 ///
 /// Use this instead of calling [Process.run] with git directly. It is the one

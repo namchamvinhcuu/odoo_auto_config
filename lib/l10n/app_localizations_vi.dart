@@ -313,6 +313,36 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String gitCommitConflicts(String files) {
+    return 'Chưa commit gì, các file này còn xung đột: $files. Hãy xử lý xung đột rồi tick chọn, hoặc chạy git add cho chúng trong terminal.';
+  }
+
+  @override
+  String gitCommitPartialMerge(String files) {
+    return 'Chưa commit gì: đang merge dở, chỉ commit được toàn bộ. File đã stage nhưng chưa tick: $files. Hãy tick cả chúng, hoặc bỏ stage.';
+  }
+
+  @override
+  String gitCommitBlocked(String files) {
+    return 'Chưa commit gì: phải commit cả phần xóa này vì đã có thứ mới chiếm chỗ: $files. Hãy tick thêm chúng.';
+  }
+
+  @override
+  String gitCommitLeftOut(String files) {
+    return 'Không nằm trong commit này: $files';
+  }
+
+  @override
+  String gitCommitOutdated(String files) {
+    return 'Chưa commit gì, các file này đã thay đổi từ lúc đọc danh sách: $files. Hãy tải lại danh sách.';
+  }
+
+  @override
+  String gitCommitNestedRepo(String path) {
+    return 'Bỏ qua $path vì bên trong có một git repo khác.';
+  }
+
+  @override
   String get gitCommitAndPush => 'Commit & Push';
 
   @override

@@ -43,17 +43,18 @@ class GitPullRebaseService {
   /// True while a rebase is stopped in [workingDir] (`rebase-merge`, or
   /// `rebase-apply` which also covers `git am`).
   static Future<bool> isRebaseInProgress(String workingDir) async =>
-      await _gitPathExists(workingDir, 'rebase-merge') ||
-      await _gitPathExists(workingDir, 'rebase-apply');
+      await gitPathExists(workingDir, 'rebase-merge') ||
+      await gitPathExists(workingDir, 'rebase-apply');
 
   /// True when the repo is in the middle of something we must not touch: a
   /// stopped rebase/`am`, a merge, or unresolved conflicts.
   static Future<bool> _isBusy(String workingDir) async =>
       await isRebaseInProgress(workingDir) ||
-      await _gitPathExists(workingDir, 'MERGE_HEAD') ||
+      await gitPathExists(workingDir, 'MERGE_HEAD') ||
       await _hasUnmergedFiles(workingDir);
 
-  static Future<bool> _gitPathExists(String workingDir, String name) async {
+  /// Whether [name] exists in the `.git` folder of [workingDir].
+  static Future<bool> gitPathExists(String workingDir, String name) async {
     final result = await runGit(
       ['rev-parse', '--git-path', name],
       workingDir: workingDir,

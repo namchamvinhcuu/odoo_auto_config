@@ -309,6 +309,36 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String gitCommitConflicts(String files) {
+    return '커밋하지 않았습니다. 충돌이 남아 있는 파일: $files. 충돌을 해결하고 선택하거나 터미널에서 git add를 실행하세요.';
+  }
+
+  @override
+  String gitCommitPartialMerge(String files) {
+    return '커밋하지 않았습니다. 병합이 진행 중이라 전체만 커밋할 수 있습니다. 스테이지되었지만 선택되지 않은 파일: $files. 함께 선택하거나 스테이지를 해제하세요.';
+  }
+
+  @override
+  String gitCommitBlocked(String files) {
+    return '커밋하지 않았습니다. 새 항목이 자리를 차지했으므로 다음 삭제도 함께 커밋해야 합니다: $files. 함께 선택하세요.';
+  }
+
+  @override
+  String gitCommitLeftOut(String files) {
+    return '이 커밋에 포함되지 않음: $files';
+  }
+
+  @override
+  String gitCommitOutdated(String files) {
+    return '커밋하지 않았습니다. 목록을 읽은 후 변경된 파일: $files. 목록을 새로고침하세요.';
+  }
+
+  @override
+  String gitCommitNestedRepo(String path) {
+    return '$path 안에 다른 git 저장소가 있어 제외했습니다.';
+  }
+
+  @override
   String get gitCommitAndPush => '커밋 & 푸시';
 
   @override

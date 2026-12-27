@@ -313,6 +313,36 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String gitCommitConflicts(String files) {
+    return 'Nothing committed, these files still have a conflict: $files. Resolve it and tick them, or run git add on them in a terminal.';
+  }
+
+  @override
+  String gitCommitPartialMerge(String files) {
+    return 'Nothing committed: a merge is in progress and can only be committed as a whole. Staged but not ticked: $files. Tick them too, or unstage them.';
+  }
+
+  @override
+  String gitCommitBlocked(String files) {
+    return 'Nothing committed: these deletions have to be committed too, something new has their place: $files. Tick them as well.';
+  }
+
+  @override
+  String gitCommitLeftOut(String files) {
+    return 'Not in this commit: $files';
+  }
+
+  @override
+  String gitCommitOutdated(String files) {
+    return 'Nothing committed, these files have changed since the list was read: $files. Refresh the list.';
+  }
+
+  @override
+  String gitCommitNestedRepo(String path) {
+    return '$path is left out, there is another git repository in it.';
+  }
+
+  @override
   String get gitCommitAndPush => 'Commit & Push';
 
   @override

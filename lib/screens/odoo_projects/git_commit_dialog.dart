@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_commit_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
+import 'package:odoo_auto_config/widgets/commit_log.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 
 class RepoStatus {
@@ -129,32 +131,17 @@ class _GitCommitDialogState extends State<GitCommitDialog> {
 
     setState(() => _running = true);
     context.setDialogRunning(_running || _scanning);
+    final l10n = context.l10n;
     for (final repo in selected) {
       _addLine('\x1B[0;34m[*] ${repo.name}\x1B[0m');
 
-      // git add -A
-      final addResult = await runGit(['add', '-A'], workingDir: repo.path);
-      if (addResult.exitCode != 0) {
-        _addLine('\x1B[0;31m[-] git add failed: ${addResult.stderr}\x1B[0m');
-        continue;
-      }
-
-      // git commit
-      final commitResult = await runGit(
-        ['commit', '-m', message],
+      final outcome = await GitCommitService.commit(
         workingDir: repo.path,
+        message: message,
+        onOutput: _addLine,
       );
-      final commitOut = (commitResult.stdout as String).trim();
-      if (commitOut.isNotEmpty) _addLine(commitOut);
-      if (commitResult.exitCode != 0) {
-        final errOut = (commitResult.stderr as String).trim();
-        if (errOut.isNotEmpty) _addLine('\x1B[0;31m$errOut\x1B[0m');
-        if (mounted) {
-          _addLine(
-              '\x1B[0;31m[-] ${context.l10n.gitCommitFailed(commitResult.exitCode)}\x1B[0m');
-        }
-        continue;
-      }
+      commitResultLines(l10n, outcome).forEach(_addLine);
+      if (!outcome.committed) continue;
 
       // git push (optional)
       if (_pushAfterCommit) {
@@ -323,14 +310,12 @@ class _GitCommitDialogState extends State<GitCommitDialog> {
                   child: LinearProgressIndicator(),
                 ),
               Flexible(
-                child: Flexible(
-                         child: LogOutput(
-                           lines: _logLines,
-                           maxHeight: AppDialog.logHeightLg,
-                           ansiColors: true,
-                           scrollController: _scrollController,
-                         ),
-                       ),
+                child: LogOutput(
+                  lines: _logLines,
+                  maxHeight: AppDialog.logHeightLg,
+                  ansiColors: true,
+                  scrollController: _scrollController,
+                ),
               ),
             ],
           ),

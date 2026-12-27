@@ -1,11 +1,17 @@
-// Hai dialog commit (Other Projects và Odoo Workspace) trên repo git thật: danh sách,
-// commit và Discard phải đúng với mọi tên file. Kèm hộp xác nhận Discard.
+// Bốn dialog commit trên repo git thật. Hai dialog có tick (Other Projects và Odoo
+// Workspace): danh sách, commit và Discard phải đúng với mọi tên file, và chỉ push sau
+// khi đã commit. Hai dialog commit nhiều repo. Kèm hộp xác nhận Discard.
+
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/app_localizations.dart';
+import 'package:odoo_auto_config/screens/odoo_projects/git_commit_dialog.dart';
 import 'package:odoo_auto_config/screens/odoo_workspace/repo_commit_dialog.dart';
+import 'package:odoo_auto_config/screens/odoo_workspace/repo_info.dart';
+import 'package:odoo_auto_config/screens/odoo_workspace/workspace_commit_dialog.dart';
 import 'package:odoo_auto_config/screens/other_projects/simple_git_commit_dialog.dart';
 import 'package:odoo_auto_config/services/git_status_parser.dart';
 import 'package:odoo_auto_config/widgets/discard_confirm_dialog.dart';
@@ -72,15 +78,39 @@ Future<void> _untick(WidgetTester tester, String row) async {
   await tester.pump();
 }
 
-/// Commit phần đang chọn, không push.
-Future<void> _commit(WidgetTester tester) async {
-  await tester.tap(find.text('Push after commit'));
+/// Commit phần đang chọn, không push trừ khi [push].
+Future<void> _commit(WidgetTester tester, {bool push = false}) async {
+  if (!push) await tester.tap(find.text('Push after commit'));
   await tester.enterText(find.byType(TextField), 'message');
   await tester.pump();
   await tester.tap(find.widgetWithIcon(FilledButton, Icons.check));
   await tester.pump();
   await _idle(tester);
 }
+
+/// Nối repo ở [dir] với một remote mới, đã có commit hiện tại. Trả về hàm đọc commit
+/// của remote.
+Future<Future<String> Function()> _remote(GitRepo repo, String dir) async {
+  final remote = '$dir.remote';
+  await repo.run(['init', '-q', '--bare', remote]);
+  await repo.run(['remote', 'add', 'origin', remote], dir: dir);
+  await repo.run(['push', '-q', '-u', 'origin', 'main'], dir: dir);
+  return () => repo.run(['rev-parse', 'main'], dir: remote);
+}
+
+/// Repo ở [dir] dừng giữa một merge, file `a` có dấu xung đột.
+Future<void> _conflict(GitRepo repo, String dir) async {
+  await repo.run(['checkout', '-q', '-b', 'other'], dir: dir);
+  await repo.commit({'a': 'theirs\n'}, dir: dir);
+  await repo.run(['checkout', '-q', 'main'], dir: dir);
+  await repo.commit({'a': 'ours\n'}, dir: dir);
+  await repo.run(['push', '-q'], dir: dir);
+  await repo.run(['merge', 'other'], dir: dir, fails: true);
+}
+
+const _conflictLine =
+    '[-] Nothing committed, these files still have a conflict: a. Resolve it and '
+    'tick them, or run git add on them in a terminal.';
 
 void main() {
   final dialogs = <String, Widget Function(String path)>{
@@ -225,7 +255,7 @@ void main() {
         });
       });
 
-      testWidgets('a file that cannot be added stops the commit',
+      testWidgets('a ticked file that vanished stops the commit',
           (tester) async {
         await tester.runAsync(() async {
           final repo = await GitRepo.create(committed: {'a': 'v1'});
@@ -233,8 +263,276 @@ void main() {
           await _open(tester, dialog(repo.root));
           repo.delete('vanished');
           await _commit(tester);
-          expect(_log(tester), contains('[-] git add failed for: vanished'));
+          expect(
+              _log(tester).last,
+              '[-] Nothing committed, these files have changed since the list '
+              'was read: vanished. Refresh the list.');
           expect(await repo.run(['rev-list', '--count', 'HEAD']), '1\n');
+          expect(await repo.status(), [' M a']);
+        });
+      });
+
+      testWidgets('an unticked file that was staged is not pushed',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRepo.create(committed: {'a': 'v1'});
+          final pushed = await _remote(repo, repo.root);
+          fill(repo.root, {'a': 'v2', 'secret.env': 'x'});
+          await repo.run(['add', 'secret.env']);
+          await _open(tester, dialog(repo.root));
+          await _untick(tester, 'A  secret.env');
+          await _commit(tester, push: true);
+
+          expect(await pushed(), await repo.run(['rev-parse', 'HEAD']));
+          expect(await repo.run(['show', '--name-only', '--format=', 'HEAD']),
+              'a\n');
+          expect(await repo.status(), ['A  secret.env']);
+          expect(_log(tester).first, '> git commit -m "message" (1 files)');
+          expect(_log(tester),
+              containsAllInOrder(['[+] Committed successfully!', '[+] Push done']));
+        });
+      });
+
+      testWidgets('a conflict: nothing is pushed, and it can be corrected',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRepo.create(committed: {'a': 'base\n'});
+          final pushed = await _remote(repo, repo.root);
+          await _conflict(repo, repo.root);
+          final before = await pushed();
+          await _open(tester, dialog(repo.root));
+          await _commit(tester, push: true);
+
+          expect(await pushed(), before);
+          expect(_log(tester),
+              ['> git commit -m "message" (1 files)', _conflictLine]);
+          expect(await repo.status(), ['UU a']);
+
+          repo.write('a', 'both\n');
+          await _commit(tester, push: true);
+          expect(_log(tester).last, '[+] Push done');
+          expect(await pushed(), await repo.run(['rev-parse', 'HEAD']));
+          expect(await repo.run(['show', 'HEAD:a']), 'both\n');
+        });
+      });
+
+      testWidgets('a hook that refuses: its output is shown, nothing is pushed',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRepo.create(committed: {'a': 'v1'});
+          final pushed = await _remote(repo, repo.root);
+          final before = await pushed();
+          repo.write('a', 'v2');
+          final hook = writeScript(
+              repo.path('.git/hooks/pre-commit'), 'echo "bad style" >&2; exit 1');
+          await _open(tester, dialog(repo.root));
+          await _commit(tester, push: true);
+          expect(_log(tester).skip(1),
+              ['bad style', '[-] Commit failed with exit code 1']);
+          expect(await pushed(), before);
+
+          writeScript(hook, 'exit 0');
+          await _commit(tester, push: true);
+          expect(_log(tester).last, '[+] Push done');
+          expect(await pushed(), isNot(before));
+        });
+      });
+
+      testWidgets('a git repo inside is left out, and the log says so',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRepo.create(committed: {'a': 'v1'});
+          fill(repo.root, {'a': 'v2', 'clone/f': 'x'});
+          await repo.run(['init', '-q', 'clone']);
+          const line =
+              '[!] clone/ is left out, there is another git repository in it.';
+          await _open(tester, dialog(repo.root));
+          await _untick(tester, 'M  a');
+          await _commit(tester);
+          expect(_log(tester).skip(1), [line, '[-] No changes to commit']);
+
+          await _untick(tester, 'M  a'); // tick lại
+          await tester.tap(find.widgetWithIcon(FilledButton, Icons.check));
+          await tester.pump();
+          await _idle(tester);
+          expect(_log(tester),
+              containsAllInOrder([line, '[+] Committed successfully!']));
+          expect(await repo.run(['show', '--name-only', '--format=', 'HEAD']),
+              'a\n');
+        });
+      });
+
+      testWidgets('names the ticked files that still have changes',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRepo.create(committed: {'a': 'v1', 'k': 'v1'});
+          repo.write('sub/f', 'f');
+          await repo.run(['init', '-q', 'sub']);
+          await repo.commit({}, dir: repo.path('sub'));
+          await repo.commit({});
+          repo.delete('k');
+          fill(repo.root, {'a': 'v2', 'sub/f': 'v2', 'k/f': 'folder now'});
+          await _open(tester, dialog(repo.root));
+          await _commit(tester);
+          expect(_log(tester), contains('[+] Committed successfully!'));
+          final left = _log(tester)
+              .where((line) => line.contains('Not in this commit: '))
+              .join('\n');
+          expect(left, allOf(contains('sub'), contains(RegExp(r'\bk\b'))));
+          expect(await repo.status(), unorderedEquals([' M sub', '?? k/']));
+        });
+      });
+
+      testWidgets('says nothing about files that are not ticked',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRepo.create(committed: {'a': 'v1', 'b': 'v1'});
+          fill(repo.root, {'a': 'v2', 'b': 'v2', 'n': 'n'});
+          await repo.run(['add', 'b']);
+          await _open(tester, dialog(repo.root));
+          await _untick(tester, 'M  b');
+          await _untick(tester, '??  n');
+          await _commit(tester);
+          expect(_log(tester).last, '[+] Committed successfully!');
+          expect(_log(tester), isNot(contains(contains('Not in this commit'))));
+        });
+      });
+    });
+  });
+
+  /// Mở dialog commit mọi repo trong `<project>/addons`, và chờ nó xong.
+  final batch = <String,
+      Future<void> Function(WidgetTester tester, String project, List<String> names)>{
+    'GitCommitDialog': (tester, project, names) async {
+      await _open(
+          tester, GitCommitDialog(projectName: 'p', projectPath: project));
+      await tester.enterText(find.byType(TextField), 'message');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Commit & Push'));
+      await tester.pump();
+      await _idle(tester);
+    },
+    'WorkspaceCommitDialog': (tester, project, names) async {
+      var done = false;
+      await _open(
+          tester,
+          WorkspaceCommitDialog(repos: [
+            for (final name in names)
+              RepoInfo(name: name, path: '$project/addons/$name'),
+          ], onDone: () => done = true));
+      await tester.enterText(find.byType(TextField), 'message');
+      await tester.pump();
+      await tester.tap(find.widgetWithIcon(FilledButton, Icons.check));
+      await pumpUntil(tester, 'mọi repo', () => done);
+      await tester.pump();
+    },
+  };
+
+  batch.forEach((name, run) {
+    group(name, () {
+      /// Các repo trong `<temp>/project/addons`, mỗi repo có một remote. Trả về hàm
+      /// đọc commit của từng remote.
+      Future<Map<String, Future<String> Function()>> addons(
+              GitRepo repo, List<String> names) async =>
+          {
+            for (final name in names)
+              name: await () async {
+                final dir = '${repo.temp}/project/addons/$name';
+                fill(dir, {'a': 'base\n', 'dir/x': 'x'});
+                await repo.run(['init', '-q'], dir: dir);
+                await repo.commit({}, dir: dir);
+                return _remote(repo, dir);
+              }(),
+          };
+
+      testWidgets('goes on with the next repo after one that is refused',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRepo.create();
+          const names = ['1 conflict', '2 clone', '3 hook', '4 good'];
+          final pushed = await addons(repo, names);
+          final project = '${repo.temp}/project';
+          final [conflict, clone, hook, good] = [
+            for (final name in names) '$project/addons/$name',
+          ];
+          await _conflict(repo, conflict);
+          fill(clone, {'clone/f': 'x'});
+          await repo.run(['init', '-q', 'clone'], dir: clone);
+          fill(hook, {'a': 'v2'});
+          writeScript('$hook/.git/hooks/pre-commit', 'echo "bad style"; exit 1');
+          fill(good, {'a': 'v2', 'n': 'n', 'staged': 's'});
+          await repo.run(['add', 'staged'], dir: good);
+          final before = {
+            for (final MapEntry(:key, :value) in pushed.entries)
+              key: await value(),
+          };
+
+          await run(tester, project, names);
+
+          expect(tester.takeException(), isNull);
+          expect(find.byType(LogOutput), findsOneWidget);
+          final log = _log(tester);
+          int line(String text) {
+            final at = log.indexWhere((l) => l.contains(text));
+            expect(at, isNot(-1), reason: '$text\n${log.join('\n')}');
+            return at;
+          }
+
+          final [first, second, third, last] = [for (final n in names) line(n)];
+          expect(log.sublist(first + 1, second), [_conflictLine]);
+          expect(log.sublist(second + 1, third), [
+            '[!] clone/ is left out, there is another git repository in it.',
+            '[-] No changes to commit',
+          ]);
+          expect(log.sublist(third + 1, last),
+              ['bad style', '[-] Commit failed with exit code 1']);
+          expect(log.sublist(last), contains('[+] Committed successfully!'));
+          expect(log.where((l) => l.startsWith('[+]')),
+              hasLength(2), reason: log.join('\n'));
+
+          for (final name in names.take(3)) {
+            expect(await pushed[name]!(), before[name], reason: name);
+          }
+          expect(await pushed['4 good']!(),
+              await repo.run(['rev-parse', 'HEAD'], dir: good));
+          expect(
+              await repo.run(['show', '--name-only', '--format=', 'HEAD'],
+                  dir: good),
+              'a\nn\nstaged\n');
+          expect(await repo.run(['show', 'HEAD:a'], dir: conflict), 'ours\n');
+          expect(await repo.run(['status', '--porcelain'], dir: conflict),
+              'UU a\n');
+          // Xong thì không commit lại được, và đóng được.
+          expect(
+              tester
+                  .widgetList<FilledButton>(find.byType(FilledButton))
+                  .where((b) => b.onPressed != null),
+              isEmpty);
+          await tester.tap(find.byIcon(Icons.close));
+          await pumpUntil(tester, 'dialog đóng',
+              () => find.byType(AlertDialog).evaluate().isEmpty);
+        });
+      });
+
+      testWidgets('commits all of a file that became a folder, and a tracked '
+          'file in an ignored folder', (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRepo.create();
+          await addons(repo, ['r']);
+          final dir = '${repo.temp}/project/addons/r';
+          await repo.commit({'.gitignore': 'dir/\n'}, dir: dir);
+          File('$dir/a').deleteSync();
+          fill(dir, {'dir/x': 'x2', 'a/f': 'folder now'});
+
+          await run(tester, '${repo.temp}/project', ['r']);
+
+          expect(_log(tester), contains('[+] Committed successfully!'));
+          expect(
+              await repo.run(
+                  ['show', '--no-renames', '--name-status', '--format=', 'HEAD'],
+                  dir: dir),
+              'D\ta\nA\ta/f\nM\tdir/x\n');
+          expect(await repo.run(['status', '--porcelain'], dir: dir), '');
         });
       });
     });

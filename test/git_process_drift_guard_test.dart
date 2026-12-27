@@ -772,10 +772,10 @@ void main() {
   });
 
   // Whitelist tha cả git_process.dart, nên các lần gọi trong đó được liệt kê ở đây.
-  // Không shell chỉ dành cho lệnh nhận tên file: trên Windows `cmd.exe` đọc
+  // Không shell chỉ dành cho lệnh nhận tên file hay lời nhắn commit: trên Windows `cmd.exe` đọc
   // `R&D.txt` thành hai lệnh. Test chạy thật không thấy được điều đó trên macOS.
-  test('git_process.dart: đúng 4 lần chạy git, chỉ runGitOnFile không có shell',
-      () {
+  test('git_process.dart: đúng 5 lần chạy git, chỉ runGitOnFile và '
+      'runGitWithInput không có shell', () {
     final source = stripLineComments(
         File('lib/services/git_process.dart').readAsStringSync());
     expect([
@@ -783,6 +783,7 @@ void main() {
         '${args[0]} | ${args[1]} | ${namedArg(args, 'runInShell')}',
     ], [
       "await GitService.gitPath | [...command, '--', file] | false",
+      'await GitService.gitPath | args | false',
       for (var i = 0; i < 3; i++)
         'executable ?? await GitService.gitPath | args | true',
     ]);
