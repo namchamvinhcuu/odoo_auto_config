@@ -31,6 +31,7 @@ import 'package:odoo_auto_config/screens/odoo_projects/odoo_projects_screen.dart
 import 'package:odoo_auto_config/screens/odoo_projects/project_info_dialog.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
+import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'package:path/path.dart' as p;
 
 const _projectPath = '/fixture/demo';
@@ -39,7 +40,10 @@ final _launchPath = p.join(_projectPath, '.vscode', 'launch.json');
 const _sharedConfPath = '/shared/odoo.conf';
 
 class _FakeFile extends Fake implements File {
-  _FakeFile({this.content, this.existsResult, this.onWrite});
+  _FakeFile({this.content, this.existsResult, this.onWrite, this.path = ''});
+
+  @override
+  final String path;
 
   final Future<String> Function()? content;
   final Future<void> Function(String contents)? onWrite;
@@ -152,10 +156,14 @@ base class _BlockingIO extends IOOverrides {
     }
     if (domainSuffix.isNotEmpty) {
       if (path == '/fixture/conf.d/demo.conf') {
-        return _FakeFile(onWrite: (contents) async {
-          if (nginxWriteError case final error?) throw error;
-          nginxConf = contents;
-        });
+        // Chưa có nội dung = chưa có file, app sẽ tạo mới.
+        return _FakeFile(
+            path: path,
+            content: nginxConf == null ? null : () async => nginxConf!,
+            onWrite: (contents) async {
+              if (nginxWriteError case final error?) throw error;
+              nginxConf = contents;
+            });
       }
       if (p.basename(path) == 'hosts') {
         return _FakeFile(content: () async => '127.0.0.1\tdemo$domainSuffix\n');
@@ -191,6 +199,8 @@ class _FakeNotifier extends OdooProjectsNotifier {
 void main() {
   const nginxError =
       'Nginx error: Exception: Nginx settings not configured';
+  final oldNginxConf = NginxTemplates.odooConf(
+      domain: 'demo.x.test', httpPort: 8069, longpollingPort: 8072);
 
   late _BlockingIO io;
   late List<ProjectInfo> updates;
@@ -386,8 +396,11 @@ void main() {
       ('ghi', () => io.confWriteError = denied),
       ('đọc', () => io.confReadError = denied),
     ]) {
-      testWidgets('$name lỗi → SnackBar đỏ, có log, vẫn cập nhật nginx',
+      // Odoo còn ở port cũ, nên nginx mà đổi port thì site chết.
+      testWidgets('$name lỗi → SnackBar đỏ, có log, không đụng nginx',
           (tester) async {
+        io.domainSuffix = '.x.test';
+        io.nginxConf = oldNginxConf;
         io.conf = conf;
         arrange();
 
@@ -402,9 +415,10 @@ void main() {
                 contains('Permission denied'))));
         expect(io.conf, conf);
 
-        // Lỗi nginx xếp hàng sau chứng minh bước nginx vẫn được chạy.
-        await nextSnackBar(tester);
-        expect(find.text(nginxError), findsOneWidget);
+        // Không có log lỗi nginx: nó không bị đụng tới, chứ không phải ghi hỏng.
+        expect(logs.where((l) => l.contains('nginx')), isEmpty);
+        expect(io.nginxConf, oldNginxConf);
+        expect(commands, isEmpty);
         await nextSnackBar(tester);
         expect(find.text('Saved'), findsOneWidget);
       });
@@ -608,18 +622,25 @@ void main() {
       expect(find.textContaining(_sharedConfPath), findsOneWidget);
     });
 
-    for (final (name, launchPort, http, lp) in [
-      ('trùng port mới', '8169', '8169', '8072'),
-      ('nhưng HTTP port không đổi', '9000', '8069', '8172'),
+    for (final (name, launchPort, http, lp, warned) in [
+      ('trùng port mới → không cảnh báo', '8169', '8169', '8072', false),
+      // Server không dùng HTTP port của project, dù lần lưu này không đổi nó.
+      ('nhưng HTTP port không đổi → vẫn cảnh báo', '9000', '8069', '8172', true),
     ]) {
-      testWidgets('launch.json có --http-port $name → không cảnh báo',
-          (tester) async {
+      testWidgets('launch.json có --http-port $name', (tester) async {
         io.conf = conf;
         io.launchArgs = ['-c', 'odoo.conf', '-p', launchPort];
 
         await savePort(tester, project(), httpPort: http, lpPort: lp);
 
         expect(io.conf, isNot(conf));
+        if (warned) {
+          expect(
+              find.text('The server will still use port $launchPort: '
+                  'it is set in .vscode/launch.json'),
+              findsOneWidget);
+          await nextSnackBar(tester);
+        }
         expect(find.text('Saved'), findsOneWidget);
       });
     }
@@ -747,7 +768,7 @@ void main() {
         'không ghi được odoo.conf',
         () => io.confWriteError = denied,
         'Failed to update odoo.conf: $denied',
-        [1, 2, 2],
+        [0, 1, 1],
       ),
     ]) {
       testWidgets('$name → lưu B lần nữa thì làm lại, lần sau nữa thì không',
@@ -757,6 +778,7 @@ void main() {
             afterSave: () async {
           expect(await drainMessages(tester), [message, 'Saved']);
           expect(commands, hasLength(reloads[0]));
+          expect(io.nginxConf, reloads[0] == 0 ? isNull : contains('8169'));
 
           io.nginxWriteError = io.confWriteError = null;
           runReload = () async =>
@@ -1040,7 +1062,8 @@ void main() {
         ['--gevent-port=9072'],
         '8169',
         '8072',
-        <String>[],
+        // Port 8072 của project không được dùng, dù lần lưu này không đổi nó.
+        [fixedBy(9072)],
       ),
       (
         'cả hai port',
@@ -1127,18 +1150,46 @@ void main() {
       expect(find.text('Saved'), findsOneWidget);
     });
 
+    // HTTP port mới đã vào odoo.conf nên nginx phải theo nó.
     testWidgets('odoo.conf thiếu dòng và reload lỗi → lần lượt báo cả hai',
         (tester) async {
-      io.conf = '[options]\n';
+      io.conf = '[options]\nhttp_port = 8069\n';
+      io.nginxConf = oldNginxConf;
       runReload = () async => reloadFailed;
 
-      await savePort(tester, project(nginxSubdomain: 'demo'));
+      await savePort(tester, project(nginxSubdomain: 'demo'), lpPort: '8172');
 
-      expect(find.text('Port not updated: odoo.conf has no line for http_port'),
+      expect(
+          find.text('Port not updated: odoo.conf has no line for '
+              'longpolling_port / gevent_port'),
           findsOneWidget);
+      expect(io.nginxConf, contains('8169'));
       await nextSnackBar(tester);
       expect(find.text(warning), findsOneWidget);
+      await nextSnackBar(tester);
+      expect(find.text('Saved'), findsOneWidget);
     });
+
+    for (final conf in ['[options]\n', 'longpolling_port = 8072\n']) {
+      testWidgets(
+          'port đang đổi không có dòng trong ${jsonEncode(conf)} → chỉ báo điều '
+          'đó, không đụng nginx', (tester) async {
+        io.conf = conf;
+        io.nginxConf = oldNginxConf;
+        runReload = () async => reloadFailed;
+
+        final logs = await savePort(tester, project(nginxSubdomain: 'demo'));
+
+        expect(
+            find.text('Port not updated: odoo.conf has no line for http_port'),
+            findsOneWidget);
+        expect(logs.where((l) => l.contains('nginx')), isEmpty);
+        expect(io.nginxConf, oldNginxConf);
+        expect(commands, isEmpty);
+        await nextSnackBar(tester);
+        expect(find.text('Saved'), findsOneWidget);
+      });
+    }
 
     testWidgets('màn hình đã unmount khi reload lỗi → không crash',
         (tester) async {

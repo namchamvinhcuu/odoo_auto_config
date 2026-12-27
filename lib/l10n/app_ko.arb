@@ -360,6 +360,8 @@
   "@nginxConfKept": { "placeholders": { "file": { "type": "String" } } },
   "nginxPortsUnclear": "프로젝트에는 새 포트가 적용되었지만 {file}에서 어떤 포트를 바꿔야 할지 알 수 없어 파일을 수정하지 않았습니다. 직접 수정한 후 Nginx를 다시 로드하세요. 새 포트: {ports}.",
   "@nginxPortsUnclear": { "placeholders": { "file": { "type": "String" }, "ports": { "type": "String" } } },
+  "portMismatch": "{place}의 포트가 아직 {ports}입니다. 프로젝트를 편집하고 저장하면 프로젝트의 포트가 적용됩니다.",
+  "@portMismatch": { "placeholders": { "place": { "type": "String" }, "ports": { "type": "String" } } },
   "nginxNotConfigured": "설정에서 Nginx를 먼저 구성하세요",
   "nginxConfirmRemove": "\"{name}\"의 nginx 설정을 제거하시겠습니까?",
   "@nginxConfirmRemove": { "placeholders": { "name": { "type": "String" } } },

@@ -396,6 +396,8 @@
   "@nginxConfKept": { "placeholders": { "file": { "type": "String" } } },
   "nginxPortsUnclear": "The project has the new port, but it is unclear which one to replace in {file}, so that file was not changed. Edit it yourself and reload Nginx. New port: {ports}.",
   "@nginxPortsUnclear": { "placeholders": { "file": { "type": "String" }, "ports": { "type": "String" } } },
+  "portMismatch": "{place} still uses {ports}. Edit the project and save it to apply the project's ports.",
+  "@portMismatch": { "placeholders": { "place": { "type": "String" }, "ports": { "type": "String" } } },
   "nginxNotConfigured": "Configure Nginx in Settings first",
   "nginxConfirmRemove": "Remove nginx config for \"{name}\"?",
   "@nginxConfirmRemove": { "placeholders": { "name": { "type": "String" } } },

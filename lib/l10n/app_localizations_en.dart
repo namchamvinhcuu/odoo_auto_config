@@ -1125,6 +1125,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String portMismatch(String place, String ports) {
+    return '$place still uses $ports. Edit the project and save it to apply the project\'s ports.';
+  }
+
+  @override
   String get nginxNotConfigured => 'Configure Nginx in Settings first';
 
   @override

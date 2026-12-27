@@ -1115,6 +1115,11 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String portMismatch(String place, String ports) {
+    return '$place vẫn dùng $ports. Hãy sửa project rồi bấm Lưu để áp dụng port của project.';
+  }
+
+  @override
   String get nginxNotConfigured => 'Cấu hình Nginx trong Cài đặt trước';
 
   @override

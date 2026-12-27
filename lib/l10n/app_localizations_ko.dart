@@ -1101,6 +1101,11 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String portMismatch(String place, String ports) {
+    return '$place의 포트가 아직 $ports입니다. 프로젝트를 편집하고 저장하면 프로젝트의 포트가 적용됩니다.';
+  }
+
+  @override
   String get nginxNotConfigured => '설정에서 Nginx를 먼저 구성하세요';
 
   @override

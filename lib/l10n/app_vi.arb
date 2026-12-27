@@ -360,6 +360,8 @@
   "@nginxConfKept": { "placeholders": { "file": { "type": "String" } } },
   "nginxPortsUnclear": "Project đã dùng port mới, nhưng không rõ phải thay port nào trong {file} nên file này chưa được sửa. Hãy tự sửa file rồi reload Nginx. Port mới: {ports}.",
   "@nginxPortsUnclear": { "placeholders": { "file": { "type": "String" }, "ports": { "type": "String" } } },
+  "portMismatch": "{place} vẫn dùng {ports}. Hãy sửa project rồi bấm Lưu để áp dụng port của project.",
+  "@portMismatch": { "placeholders": { "place": { "type": "String" }, "ports": { "type": "String" } } },
   "nginxNotConfigured": "Cấu hình Nginx trong Cài đặt trước",
   "nginxConfirmRemove": "Gỡ cấu hình nginx cho \"{name}\"?",
   "@nginxConfirmRemove": { "placeholders": { "name": { "type": "String" } } },

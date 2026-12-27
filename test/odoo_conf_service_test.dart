@@ -26,7 +26,7 @@ void main() {
 
   tearDown(() => root.delete(recursive: true));
 
-  Future<OdooPortUpdate?> update() => OdooConfService.updatePorts(project.path,
+  Future<OdooPortUpdate> update() => OdooConfService.updatePorts(project.path,
       httpPort: 8169, longpollingPort: 8172);
 
   Future<void> writeLaunch(List<String> args) async {
@@ -82,11 +82,29 @@ void main() {
       expect(await rootConf.exists(), isFalse);
     });
 
-    test('không có file nào → null, không tạo file', () async {
-      expect(await update(), isNull);
-      expect(await rootConf.exists(), isFalse);
-      expect(await nestedConf.exists(), isFalse);
-    });
+    // Không có conf thì không thiếu dòng nào; port trong launch.json vẫn thắng.
+    for (final (args, http, longpolling) in [
+      (null, null, null),
+      (['--dev', 'xml'], null, null),
+      (['--http-port=9000'], 9000, null),
+      (['--gevent-port', '9072'], null, 9072),
+      (['-p', '9000', '--longpolling-port=9072'], 9000, 9072),
+    ]) {
+      test('không có conf, launch.json: $args → $http / $longpolling, không tạo '
+          'file', () async {
+        if (args != null) await writeLaunch(args);
+
+        expect(
+            await update(),
+            isUpdate(
+                http: true,
+                longpolling: true,
+                launchHttpPort: http,
+                launchLongpollingPort: longpolling));
+        expect(await rootConf.exists(), isFalse);
+        expect(await nestedConf.exists(), isFalse);
+      });
+    }
 
     for (final (name, args) in <(String, List<String> Function(String abs))>[
       ('-c tương đối', (_) => ['-c', 'config/dev.conf']),
@@ -141,6 +159,35 @@ void main() {
       });
     }
 
+    // User sửa file đó bằng tay: port nào đã có trong đó thì Odoo đã nhận.
+    for (final (name, content, http, longpolling) in [
+      ('đã có cả hai port', newPorts, true, true),
+      ('dùng gevent_port', 'http_port = 8169\ngevent_port = 8172\n', true, true),
+      ('chỉ có HTTP port', 'http_port = 8169\nlongpolling_port = 8072\n', true, false),
+      ('chỉ có longpolling', 'http_port = 8069\nlongpolling_port = 8172\n', false, true),
+      ('có port trong dòng comment', ';http_port = 8169\n', false, false),
+      ('không đọc được', null, false, false),
+    ]) {
+      test('conf ngoài project $name → http $http, longpolling $longpolling, '
+          'không ghi', () async {
+        final shared = File(p.join(root.path, 'shared.conf'));
+        final bytes = content == null ? [0xff] : utf8.encode(content);
+        await shared.writeAsBytes(bytes);
+        final old = DateTime(2020);
+        await shared.setLastModified(old);
+        await writeLaunch(['-c', shared.path]);
+
+        expect(
+            await update(),
+            isUpdate(
+                http: http,
+                longpolling: longpolling,
+                outsideConf: shared.path));
+        expect(await shared.readAsBytes(), bytes);
+        expect(await shared.lastModified(), old);
+      });
+    }
+
     test('thư mục khác có tên bắt đầu giống project → vẫn là bên ngoài',
         () async {
       final sibling = File(p.join('${project.path}-2', 'odoo.conf'));
@@ -148,7 +195,7 @@ void main() {
       await sibling.writeAsString(ports);
       await writeLaunch(['-c', sibling.path]);
 
-      expect((await update())!.outsideConf, sibling.path);
+      expect((await update()).outsideConf, sibling.path);
       expect(await sibling.readAsString(), ports);
     });
 
@@ -276,6 +323,13 @@ void main() {
         'dùng dấu : thay cho = → vẫn sửa, giữ dấu :',
         'http_port: 8069\ngevent_port : 8072\n',
         'http_port: 8169\ngevent_port : 8172\n',
+        true,
+        true,
+      ),
+      (
+        'key viết hoa → vẫn sửa, giữ chữ hoa',
+        'HTTP_PORT = 8069\nLongpolling_Port = 8072\n',
+        'HTTP_PORT = 8169\nLongpolling_Port = 8172\n',
         true,
         true,
       ),

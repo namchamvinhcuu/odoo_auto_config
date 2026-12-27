@@ -2056,6 +2056,12 @@ abstract class AppLocalizations {
   /// **'The project has the new port, but it is unclear which one to replace in {file}, so that file was not changed. Edit it yourself and reload Nginx. New port: {ports}.'**
   String nginxPortsUnclear(String file, String ports);
 
+  /// No description provided for @portMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'{place} still uses {ports}. Edit the project and save it to apply the project\'s ports.'**
+  String portMismatch(String place, String ports);
+
   /// No description provided for @nginxNotConfigured.
   ///
   /// In en, this message translates to:

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
+import 'package:odoo_auto_config/services/project_ports.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:odoo_auto_config/widgets/nginx_removal_message.dart';
 import 'package:odoo_auto_config/widgets/nginx_setup_dialog.dart';
@@ -238,8 +240,8 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
   }
 
   /// Writes the ports of [proj] into its odoo.conf. Only a port that changed is
-  /// worth a warning. Returns false when the server will not use the new ports.
-  Future<bool> _updateOdooConf(ProjectInfo proj,
+  /// worth a warning. Returns which ports the server will use.
+  Future<({bool http, bool longpolling})> _updateOdooConf(ProjectInfo proj,
       {required bool httpChanged, required bool lpChanged}) async {
     try {
       final found = await OdooConfService.updatePorts(
@@ -247,9 +249,14 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
         httpPort: proj.httpPort,
         longpollingPort: proj.longpollingPort,
       );
-      if (found == null) return true;
       final launchHttp = found.launchHttpPort;
       final launchLp = found.launchLongpollingPort;
+      final taken = (
+        http: launchHttp == null ? found.http : launchHttp == proj.httpPort,
+        longpolling: launchLp == null
+            ? found.longpolling
+            : launchLp == proj.longpollingPort,
+      );
       final fixedPorts = [
         if (httpChanged && launchHttp != null && launchHttp != proj.httpPort)
           launchHttp,
@@ -262,22 +269,27 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
       }
       final outside = found.outsideConf;
       if (outside != null) {
+        if ((taken.http || !httpChanged) && (taken.longpolling || !lpChanged)) {
+          return taken;
+        }
         debugPrint('[OdooProjectsScreen] odoo.conf outside ${proj.path} not edited: $outside');
         if (mounted) _showError(context.l10n.odooConfOutsideProject(outside));
-        return false;
+        return taken;
       }
       final missing = [
         if (!found.http && httpChanged) 'http_port',
         if (!found.longpolling && lpChanged) 'longpolling_port / gevent_port',
       ];
-      if (missing.isEmpty) return fixedPorts.isEmpty;
-      debugPrint('[OdooProjectsScreen] odoo.conf of ${proj.path} has no line for: $missing');
-      if (mounted) _showError(context.l10n.odooConfPortLineMissing(missing.join(', ')));
+      if (missing.isNotEmpty) {
+        debugPrint('[OdooProjectsScreen] odoo.conf of ${proj.path} has no line for: $missing');
+        if (mounted) _showError(context.l10n.odooConfPortLineMissing(missing.join(', ')));
+      }
+      return taken;
     } catch (e) {
       debugPrint('[OdooProjectsScreen] odoo.conf update failed for ${proj.path}: $e');
       if (mounted) _showError(context.l10n.odooConfUpdateFailed(e.toString()));
+      return (http: false, longpolling: false);
     }
-    return false;
   }
 
   /// Returns whether nginx now serves the new ports.
@@ -631,6 +643,16 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
     // it does not change the ports again.
     var httpPending = false;
     var lpPending = false;
+    // Also those left from before this dialog was opened. The dialog does not
+    // wait for the files; a save reads them again.
+    var mismatches = const <PortMismatch>[];
+    var saves = 0; // only the newest one may set [mismatches]
+    VoidCallback? refreshDialog;
+    unawaited(ProjectPorts.mismatches(proj).then((found) {
+      if (saves > 0) return;
+      mismatches = found;
+      refreshDialog?.call();
+    }));
     final notifier = ref.read(odooProjectsProvider.notifier);
     final l10n = context.l10n;
     Future<PatchResult> save(ProjectInfo next) async {
@@ -642,10 +664,15 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
     AppDialog.show(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => ProjectInfoDialog(
+        builder: (ctx, setDialogState) {
+          refreshDialog = () {
+            if (ctx.mounted) setDialogState(() {});
+          };
+          return ProjectInfoDialog(
           project: current,
           domain: domain,
           domainSuffix: dotSuffix,
+          portMismatches: mismatches,
           onDbChanged: (dbName) async {
             current = current.copyWith(dbName: () => dbName);
             final result = await save(current);
@@ -677,10 +704,14 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
               rethrow;
             }
 
-            final httpChanged =
-                httpPending || old.httpPort != next.httpPort;
-            final lpChanged =
-                lpPending || old.longpollingPort != next.longpollingPort;
+            final thisSave = ++saves;
+            var found = await ProjectPorts.mismatches(next);
+            final httpChanged = httpPending ||
+                old.httpPort != next.httpPort ||
+                found.any((m) => m.http != null);
+            final lpChanged = lpPending ||
+                old.longpollingPort != next.longpollingPort ||
+                found.any((m) => m.longpolling != null);
             if (httpChanged || lpChanged) {
               httpPending = lpPending = false;
               // Another window may have changed the nginx link meanwhile; the
@@ -688,16 +719,27 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
               final entry = notifier.listed(next.path);
               // Its other port may be newer than the one shown here, too.
               final applied = entry ?? next;
-              final confOk = await _updateOdooConf(applied,
+              final taken = await _updateOdooConf(applied,
                   httpChanged: httpChanged, lpChanged: lpChanged);
-              final nginxOk = entry == null ||
-                  !entry.hasNginx ||
-                  await _updateNginxConf(entry.nginxSubdomain!, applied.httpPort, applied.longpollingPort);
+              final confOk = (taken.http || !httpChanged) &&
+                  (taken.longpolling || !lpChanged);
+              var nginxOk = true;
+              if (entry != null && entry.hasNginx) {
+                final ports = await ProjectPorts.forNginx(applied,
+                    taken: taken,
+                    changed: (http: httpChanged, longpolling: lpChanged));
+                if (ports != null) {
+                  nginxOk = await _updateNginxConf(
+                      entry.nginxSubdomain!, ports.http, ports.longpolling);
+                }
+              }
               if (!confOk || !nginxOk) {
                 httpPending |= httpChanged;
                 lpPending |= lpChanged;
               }
+              found = await ProjectPorts.mismatches(applied);
             }
+            if (thisSave == saves) mismatches = found;
             if (ctx.mounted) setDialogState(() {});
           },
           onNginxSetup: (_) async {
@@ -708,7 +750,8 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
             Navigator.pop(ctx);
             await _removeNginx(saved);
           },
-        ),
+          );
+        },
       ),
     );
   }

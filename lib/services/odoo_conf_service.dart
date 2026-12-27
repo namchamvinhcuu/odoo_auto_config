@@ -1,16 +1,19 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 
 /// What [OdooConfService.updatePorts] could apply.
 class OdooPortUpdate {
-  /// The conf has a line for this port (and it now carries the new value).
+  /// The conf has a line for this port (and it now carries the new value), or
+  /// the project has no conf that could miss it.
   final bool http;
   final bool longpolling;
 
   /// Set when the server starts with a conf outside the project folder. Such a
-  /// conf may be shared by several projects, so it is not edited.
+  /// conf may be shared by several projects, so it is not edited; [http] and
+  /// [longpolling] tell whether it already has the new ports.
   final String? outsideConf;
 
   /// HTTP port fixed by launch.json's arguments, which wins over the conf.
@@ -170,33 +173,57 @@ class OdooConfService {
         : OdooDbUpdate.updated;
   }
 
-  // Anchored to the line start so `;`/`#` commented lines never match.
-  static final _httpPortLine =
-      RegExp(r'^([ \t]*http_port[ \t]*[=:][ \t]*)\d+', multiLine: true);
+  // Anchored to the line start so `;`/`#` commented lines never match. Odoo
+  // ignores the case of the keys.
+  static final _httpPortLine = RegExp(
+      r'^([ \t]*http_port[ \t]*[=:][ \t]*)\d+',
+      multiLine: true,
+      caseSensitive: false);
   static final _lpPortLine = RegExp(
       r'^([ \t]*(?:longpolling_port|gevent_port)[ \t]*[=:][ \t]*)\d+',
-      multiLine: true);
+      multiLine: true,
+      caseSensitive: false);
 
   /// Write both ports into the project's odoo.conf, keeping whichever
   /// longpolling key it already uses (gevent_port on newer Odoo versions).
   /// A port without a line is not written.
   ///
-  /// Returns null when the project has no odoo.conf. Throws when launch.json
-  /// names one that cannot be read.
-  static Future<OdooPortUpdate?> updatePorts(
+  /// Throws when launch.json names a conf that cannot be read.
+  static Future<OdooPortUpdate> updatePorts(
     String projectPath, {
     required int httpPort,
     required int longpollingPort,
   }) async {
     final launch = await OdooLaunchConfigService.resolve(projectPath);
-    if (launch.confPath == null) return null;
     final launchHttpPort = OdooLaunchConfigService.httpPortFromArgs(launch.args);
     final launchLongpollingPort =
         OdooLaunchConfigService.longpollingPortFromArgs(launch.args);
+    if (launch.confPath == null) {
+      return OdooPortUpdate(
+        http: true,
+        longpolling: true,
+        launchHttpPort: launchHttpPort,
+        launchLongpollingPort: launchLongpollingPort,
+      );
+    }
 
     final path = p.normalize(launch.confPath!);
     if (!p.isWithin(projectPath, path)) {
+      // The user may have edited it by hand.
+      var content = '';
+      try {
+        content = await File(path).readAsString();
+      } catch (e) {
+        debugPrint('[OdooConfService] cannot read $path: $e');
+      }
+      bool has(RegExp line, int port) {
+        final m = line.firstMatch(content);
+        return m != null && int.tryParse(m[0]!.substring(m[1]!.length)) == port;
+      }
+
       return OdooPortUpdate(
+        http: has(_httpPortLine, httpPort),
+        longpolling: has(_lpPortLine, longpollingPort),
         outsideConf: path,
         launchHttpPort: launchHttpPort,
         launchLongpollingPort: launchLongpollingPort,

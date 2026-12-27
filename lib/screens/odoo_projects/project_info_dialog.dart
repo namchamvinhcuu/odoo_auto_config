@@ -7,6 +7,7 @@ import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
 import 'package:odoo_auto_config/services/postgres_service.dart';
+import 'package:odoo_auto_config/services/project_ports.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'create_db_dialog.dart';
 import 'project_database.dart';
@@ -15,6 +16,9 @@ class ProjectInfoDialog extends StatefulWidget {
   final ProjectInfo project;
   final String? domain;
   final String domainSuffix;
+
+  /// Where other ports than the project's are in use; the next save retries.
+  final List<PortMismatch> portMismatches;
   final void Function(String dbName) onDbChanged;
   final Future<void> Function(ProjectInfo updated) onSaved;
   final Future<void> Function(ProjectInfo proj) onNginxSetup;
@@ -32,6 +36,7 @@ class ProjectInfoDialog extends StatefulWidget {
     required this.project,
     this.domain,
     this.domainSuffix = '',
+    this.portMismatches = const [],
     required this.onDbChanged,
     required this.onSaved,
     required this.onNginxSetup,
@@ -298,6 +303,7 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
         _infoRow(Icons.lan, 'HTTP Port', '${proj.httpPort}'),
         const SizedBox(height: AppSpacing.sm),
         _infoRow(Icons.lan, 'Longpolling Port', '${proj.longpollingPort}'),
+        ..._portWarnings(),
         const SizedBox(height: AppSpacing.md),
         _infoRow(
           Icons.dns,
@@ -432,6 +438,7 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
             ),
           ],
         ),
+        ..._portWarnings(),
 
         // Git config (if script exists)
         if (_gitScriptPath != null) ...[
@@ -454,6 +461,16 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
       ],
     );
   }
+
+  List<Widget> _portWarnings() => [
+        for (final mismatch in widget.portMismatches) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            context.l10n.portMismatch(mismatch.place, mismatch.ports),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+      ];
 
   Widget _infoRow(IconData icon, String label, String value, {Color? valueColor}) {
     return Padding(
