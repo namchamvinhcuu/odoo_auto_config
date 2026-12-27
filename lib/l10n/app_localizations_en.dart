@@ -260,7 +260,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get gitPullRebaseRefused =>
-      'A rebase or merge is already in progress in this repo. Finish or abort it in a terminal first.';
+      'A rebase, merge, cherry-pick or revert is already in progress in this repo. Finish or abort it in a terminal first.';
+
+  @override
+  String gitHeadOtherBranch(String actual, String expected) {
+    return 'Nothing was done: this repo is now on branch \"$actual\", not on \"$expected\". It may have been switched outside this app. Check the branch, then try again.';
+  }
+
+  @override
+  String get gitHeadDetached =>
+      'Nothing was done: this repo is not on any branch (detached HEAD). Switch to a branch first.';
 
   @override
   String get gitSelectivePull => 'Selective Pull';

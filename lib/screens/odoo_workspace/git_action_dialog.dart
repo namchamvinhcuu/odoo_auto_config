@@ -3,9 +3,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
 import 'package:odoo_auto_config/services/git_pull_rebase_service.dart';
 import 'repo_info.dart';
+import 'package:odoo_auto_config/widgets/git_error_text.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 import 'package:odoo_auto_config/widgets/pull_rebase_log.dart';
 
@@ -113,6 +115,14 @@ class _GitActionDialogState extends State<GitActionDialog> {
   /// rejection cannot loop back into another offer.
   Future<void> _pushRepo(RepoInfo repo, {bool offerRebase = true}) async {
     _addLine('\x1B[0;36m[>] Pushing ${repo.name}...\x1B[0m');
+    try {
+      await _requireShownBranch(repo);
+    } on HeadProblem catch (e) {
+      if (!mounted) return;
+      final reason = gitErrorText(context.l10n, e);
+      _addLine('\x1B[0;31m[-] ${repo.name}: $reason\x1B[0m');
+      return;
+    }
     final process = await startGit(['push'], workingDir: repo.path);
     await _listenProcess(process);
     final exitCode = await process.exitCode;
@@ -133,6 +143,12 @@ class _GitActionDialogState extends State<GitActionDialog> {
     _rebaseCandidates.add(repo);
   }
 
+  Future<void> _requireShownBranch(RepoInfo repo) async {
+    // Empty while the branch could not be read.
+    if (repo.branch.isEmpty) return;
+    await GitBranchService.requireHead(repo.path, repo.branch);
+  }
+
   /// Pull --rebase every repo collected in [_rebaseCandidates]; for the 'push'
   /// action, push each one again once its commits are on top of the remote.
   Future<void> _pullRebaseCandidates() async {
@@ -147,6 +163,7 @@ class _GitActionDialogState extends State<GitActionDialog> {
       if (!mounted) break;
       _addLine('\x1B[0;34m[*] git pull --rebase --autostash (${repo.name})\x1B[0m');
       try {
+        if (widget.action == 'push') await _requireShownBranch(repo);
         final result = await GitPullRebaseService.pullRebase(
           repo.path,
           onOutput: (line) {
@@ -159,7 +176,10 @@ class _GitActionDialogState extends State<GitActionDialog> {
           await _pushRepo(repo, offerRebase: false);
         }
       } catch (e) {
-        if (mounted) _addLine('\x1B[0;31m[-] ${repo.name}: $e\x1B[0m');
+        if (mounted) {
+          final reason = gitErrorText(context.l10n, e);
+          _addLine('\x1B[0;31m[-] ${repo.name}: $reason\x1B[0m');
+        }
       }
     }
     widget.onDone();
@@ -173,8 +193,9 @@ class _GitActionDialogState extends State<GitActionDialog> {
     _addLine(
         '\x1B[0;36m[>] Publishing ${repo.name} (${repo.branch})...\x1B[0m');
     final process = await startGit(
-      ['push', '-u', 'origin', repo.branch],
+      GitBranchService.publishArgs(repo.branch),
       workingDir: repo.path,
+      shell: false,
     );
     await _listenProcess(process);
     final exitCode = await process.exitCode;
@@ -187,21 +208,12 @@ class _GitActionDialogState extends State<GitActionDialog> {
 
   Future<void> _switchRepo(RepoInfo repo, String branch) async {
     _addLine('\x1B[0;34m[*] Switching ${repo.name} to $branch...\x1B[0m');
-    var result = await runGit(['checkout', branch], workingDir: repo.path);
-    if (result.exitCode != 0) {
-      result = await runGit(
-        ['checkout', '-b', branch, 'origin/$branch'],
-        workingDir: repo.path,
-      );
-    }
-    if (result.exitCode != 0) {
-      result = await runGit(['checkout', '-b', branch], workingDir: repo.path);
-    }
-    if (result.exitCode == 0) {
-      _addLine('\x1B[0;32m[+] ${repo.name}: switched to $branch\x1B[0m');
+    final result =
+        await GitBranchService.switchOrCreateBranch(repo.path, branch);
+    if (result.success) {
+      _addLine('\x1B[0;32m[+] ${repo.name}: ${result.output}\x1B[0m');
     } else {
-      final err = (result.stderr as String).trim();
-      _addLine('\x1B[0;31m[-] ${repo.name}: failed — $err\x1B[0m');
+      _addLine('\x1B[0;31m[-] ${repo.name}: failed — ${result.output}\x1B[0m');
     }
   }
 

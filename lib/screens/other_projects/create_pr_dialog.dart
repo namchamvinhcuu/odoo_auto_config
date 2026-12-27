@@ -6,10 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/screens/home_screen.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'simple_git_commit_dialog.dart';
+import 'package:odoo_auto_config/widgets/git_error_text.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 
 class CreatePRDialog extends StatefulWidget {
@@ -123,11 +125,13 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
     await runGit(
       ['fetch', 'origin', base, '--quiet'],
       workingDir: widget.projectPath,
+      shell: false,
     );
     if (!mounted) return false;
     final result = await runGit(
       ['rev-list', '--count', 'origin/$base..HEAD'],
       workingDir: widget.projectPath,
+      shell: false,
     );
     final count = int.tryParse((result.stdout as String).trim()) ?? 0;
     return count == 0;
@@ -146,6 +150,24 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
         );
       }
     });
+  }
+
+  /// `gh` makes the pull request from the branch that is checked out. When it is
+  /// not the one on screen, says so and ends the run.
+  Future<bool> _isOnShownBranch() async {
+    try {
+      await GitBranchService.requireHead(
+        widget.projectPath,
+        widget.currentBranch,
+      );
+      return mounted;
+    } catch (e) {
+      if (!mounted) return false;
+      _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, e)}\x1B[0m');
+      setState(() => _running = false);
+      context.setDialogRunning(false);
+      return false;
+    }
   }
 
   Future<void> _createPR() async {
@@ -211,11 +233,14 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
       context.setDialogRunning(true);
     }
 
+    if (!await _isOnShownBranch()) return;
+
     // Push current branch first
     _addLine('\x1B[0;33m[~] Pushing ${widget.currentBranch} to origin...\x1B[0m');
     final push = await startGit(
-      ['push', '-u', 'origin', widget.currentBranch],
+      GitBranchService.publishArgs(widget.currentBranch),
       workingDir: widget.projectPath,
+      shell: false,
     );
     push.stdout
         .transform(utf8.decoder)
@@ -239,7 +264,8 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
       return;
     }
 
-    // Create PR
+    // Create PR. The push may have taken a while.
+    if (!await _isOnShownBranch()) return;
     _addLine('\x1B[0;33m[~] Creating pull request...\x1B[0m');
     final args = [
       'pr',

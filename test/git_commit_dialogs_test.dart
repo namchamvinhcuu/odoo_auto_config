@@ -72,6 +72,18 @@ List<String> _log(WidgetTester tester) => [
           line.replaceAll(RegExp('\x1B\\[[0-9;]*m'), ''),
     ];
 
+/// Lần push cuối đã xong. Dialog không chờ output của git, nên các dòng sau `> git push`
+/// có thể tới theo thứ tự nào cũng được.
+void _expectPushed(WidgetTester tester) {
+  final log = _log(tester);
+  final start = log.lastIndexOf('> git push');
+  expect(start, isNot(-1), reason: log.join('\n'));
+  final push = log.sublist(start + 1);
+  expect(push.where((line) => line == '[+] Push done'), hasLength(1),
+      reason: log.join('\n'));
+  expect(push, isNot(contains(startsWith('[-]'))));
+}
+
 Future<void> _untick(WidgetTester tester, String row) async {
   await tester.tap(find.byWidgetPredicate((w) =>
       w is CheckboxListTile && _text(w) == row));
@@ -310,7 +322,7 @@ void main() {
 
           repo.write('a', 'both\n');
           await _commit(tester, push: true);
-          expect(_log(tester).last, '[+] Push done');
+          _expectPushed(tester);
           expect(await pushed(), await repo.run(['rev-parse', 'HEAD']));
           expect(await repo.run(['show', 'HEAD:a']), 'both\n');
         });
@@ -333,7 +345,7 @@ void main() {
 
           writeScript(hook, 'exit 0');
           await _commit(tester, push: true);
-          expect(_log(tester).last, '[+] Push done');
+          _expectPushed(tester);
           expect(await pushed(), isNot(before));
         });
       });

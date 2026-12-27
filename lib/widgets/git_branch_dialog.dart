@@ -3,19 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/services/git_branch_service.dart';
+import 'package:odoo_auto_config/widgets/create_branch_dialog.dart';
+import 'package:odoo_auto_config/widgets/git_error_text.dart';
 
 /// Callback to build a sub-dialog widget.
 /// [name] is the display name, [path] is the working directory.
 typedef GitDialogBuilder = Widget Function(String name, String path);
 
-/// Callback to build a pull dialog with optional target/current branch.
+/// Callback to build a pull dialog. [targetBranch] is another branch than the
+/// one checked out.
 typedef GitPullDialogBuilder =
-    Widget Function(
-      String name,
-      String path, {
-      String? targetBranch,
-      String? currentBranch,
-    });
+    Widget Function(String name, String path, {String? targetBranch});
 
 /// Callback to build a PR dialog with current branch info.
 typedef GitPRDialogBuilder =
@@ -93,7 +91,10 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
       }
       final result = await GitBranchService.loadBranches(widget.path);
       if (!mounted) return;
+      // Empty when it could not be read: keep the name we have.
+      final switched = result.current.isNotEmpty && result.current != _current;
       setState(() {
+        if (switched) _current = result.current;
         _local = result.local
           ..sort((a, b) {
             if (a == _current) return -1;
@@ -108,6 +109,7 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
         _loading = false;
       });
       context.setDialogRunning(false);
+      if (switched) widget.onChanged(_current);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -162,115 +164,81 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
       _message = null;
     });
     context.setDialogRunning(true);
-    final result = await GitBranchService.pushCurrentBranch(widget.path);
+    try {
+      await GitBranchService.requireHead(widget.path, _current);
+      final result = await GitBranchService.pushCurrentBranch(widget.path);
+      if (!mounted) return;
+      setState(() {
+        _switching = false;
+        _message = result.output;
+        _isError = !result.success;
+      });
+      context.setDialogRunning(false);
+    } catch (e) {
+      _showError(e);
+    }
+    // Refresh so the ahead count (and the Push button) clears after success.
+    if (mounted) await _loadBranches();
+  }
+
+  /// A git action threw [error]: unlock the dialog and say why.
+  void _showError(Object error) {
     if (!mounted) return;
     setState(() {
       _switching = false;
-      _message = result.output;
-      _isError = !result.success;
+      _message = gitErrorText(context.l10n, error);
+      _isError = true;
     });
     context.setDialogRunning(false);
-    // Refresh so the ahead count (and the Push button) clears after success.
-    await _loadBranches();
   }
 
   Future<void> _createBranch() async {
-    final controller = TextEditingController();
-    final allBranches = [..._local, ..._remote.map((r) => 'origin/$r')];
-    var selectedBase = _current;
-    final result2 = await AppDialog.show<({String name, String base})>(
+    // A reload can change these while the dialog is open.
+    final current = _current;
+    final local = _local;
+    final input = await AppDialog.show<NewBranch>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final hasName = controller.text.trim().isNotEmpty;
-          return AlertDialog(
-            title: Row(
-              children: [
-                Text(ctx.l10n.gitBranchCreateTitle),
-                const Spacer(),
-                AppDialog.closeButton(ctx),
-              ],
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: ctx.l10n.gitBranchNameLabel,
-                    hintText: ctx.l10n.gitBranchNameHint,
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  onChanged: (_) => setDialogState(() {}),
-                  onSubmitted: (v) {
-                    if (v.trim().isNotEmpty) {
-                      Navigator.pop(ctx, (name: v.trim(), base: selectedBase));
-                    }
-                  },
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedBase,
-                  decoration: InputDecoration(
-                    labelText: ctx.l10n.gitBranchBaseBranch,
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  isExpanded: true,
-                  items: allBranches
-                      .map((b) => DropdownMenuItem(value: b, child: Text(b)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) {
-                      setDialogState(() => selectedBase = v);
-                    }
-                  },
-                ),
-              ],
-            ),
-            actions: [
-              FilledButton(
-                onPressed: hasName
-                    ? () {
-                        Navigator.pop(ctx, (
-                          name: controller.text.trim(),
-                          base: selectedBase,
-                        ));
-                      }
-                    : null,
-                child: Text(ctx.l10n.gitBranchCreate),
-              ),
-            ],
-          );
-        },
+      builder: (_) => CreateBranchDialog(
+        // Without a branch (detached HEAD, no commit yet) it is in no list.
+        bases: {
+          if (current.isNotEmpty) current,
+          ...local,
+          ..._remote.map((r) => 'origin/$r'),
+        }.toList(),
+        initialBase: current.isEmpty ? null : current,
       ),
     );
-    controller.dispose();
-    if (result2 == null || !mounted) return;
+    if (input == null || !mounted) return;
 
-    final baseBranch = result2.base == _current ? null : result2.base;
-    final result = await GitBranchService.createBranch(
-      widget.path,
-      result2.name,
-      baseBranch: baseBranch,
-    );
-    if (!mounted) return;
-    if (result.success) {
+    try {
+      String? base;
+      if (input.base.isEmpty || input.base == current) {
+        // From HEAD. On a branch it must still be the one that was shown;
+        // `HEAD` is what a detached one shows.
+        if (current.isNotEmpty && current != 'HEAD') {
+          await GitBranchService.requireHead(widget.path, current);
+        }
+      } else {
+        base = local.contains(input.base)
+            ? 'refs/heads/${input.base}'
+            : 'refs/remotes/${input.base}';
+      }
+      final result = await GitBranchService.createBranch(
+        widget.path,
+        input.name,
+        baseBranch: base,
+      );
+      if (!mounted) return;
       setState(() {
-        _current = result2.name;
+        if (result.success) _current = input.name;
         _message = result.output;
-        _isError = false;
+        _isError = !result.success;
       });
-      widget.onChanged(result2.name);
-      _loadBranches();
-    } else {
-      setState(() {
-        _message = result.output;
-        _isError = true;
-      });
+      if (result.success) widget.onChanged(input.name);
+    } catch (e) {
+      _showError(e);
     }
+    if (mounted) await _loadBranches();
   }
 
   Future<void> _deleteBranch(String branch) async {
@@ -422,6 +390,8 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
   }
 
   Future<void> _mergeBranch(String branch) async {
+    // A reload can change it while the question is open.
+    final current = _current;
     final direction = await AppDialog.show<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -450,7 +420,7 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
                     ),
                     const TextSpan(text: ' into '),
                     TextSpan(
-                      text: _current,
+                      text: current,
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontFamily: 'monospace',
@@ -460,7 +430,7 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
                 ),
               ),
               subtitle: Text(
-                ctx.l10n.gitMergeIntoCurrentDesc(_current, branch),
+                ctx.l10n.gitMergeIntoCurrentDesc(current, branch),
               ),
               onTap: () => Navigator.pop(ctx, 'into_current'),
               shape: RoundedRectangleBorder(
@@ -475,7 +445,7 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
                   children: [
                     const TextSpan(text: 'Merge '),
                     TextSpan(
-                      text: _current,
+                      text: current,
                       style: const TextStyle(
                         fontWeight: FontWeight.bold,
                         fontFamily: 'monospace',
@@ -492,7 +462,7 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
                   ],
                 ),
               ),
-              subtitle: Text(ctx.l10n.gitMergeIntoTargetDesc(_current, branch)),
+              subtitle: Text(ctx.l10n.gitMergeIntoTargetDesc(current, branch)),
               onTap: () => Navigator.pop(ctx, 'into_target'),
               shape: RoundedRectangleBorder(
                 borderRadius: AppRadius.mediumBorderRadius,
@@ -516,12 +486,12 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
         result = await GitBranchService.mergeIntoCurrent(
           widget.path,
           branch,
-          _current,
+          current,
         );
       } else {
         result = await GitBranchService.mergeIntoTarget(
           widget.path,
-          _current,
+          current,
           branch,
         );
       }
@@ -534,17 +504,10 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
       });
       context.setDialogRunning(false);
       widget.onChanged(result.currentBranch);
-      if (direction == 'into_target') _loadBranches();
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _switching = false;
-          _message = e.toString();
-          _isError = true;
-        });
-        context.setDialogRunning(false);
-      }
+      _showError(e);
     }
+    if (mounted) await _loadBranches();
   }
 
   Future<void> _publishBranch(String branch) async {
@@ -586,7 +549,6 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
         widget.displayName,
         widget.path,
         targetBranch: branch,
-        currentBranch: _current,
       ),
     );
     if (mounted) {
@@ -1066,7 +1028,8 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
                     ],
                     const SizedBox(width: AppSpacing.sm),
                     FilledButton.icon(
-                      onPressed: _switching ? null : _createBranch,
+                      onPressed:
+                          (_switching || _loading) ? null : _createBranch,
                       icon: const Icon(Icons.add, size: AppIconSize.md),
                       label: Text(context.l10n.gitBranchCreate),
                     ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/git_commit_service.dart';
 import 'package:odoo_auto_config/services/git_discard_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
@@ -9,6 +10,7 @@ import 'package:odoo_auto_config/services/git_status_parser.dart';
 import 'package:odoo_auto_config/widgets/commit_log.dart';
 import 'package:odoo_auto_config/widgets/discard_confirm_dialog.dart';
 import 'repo_create_pr_dialog.dart';
+import 'package:odoo_auto_config/widgets/git_error_text.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 
 // ── Repo Commit Dialog ──
@@ -177,6 +179,10 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
     final message = _messageController.text.trim();
 
     try {
+      // Empty on a detached HEAD.
+      if (_currentBranch.isNotEmpty) {
+        await GitBranchService.requireHead(widget.repoPath, _currentBranch);
+      }
       _addLine('\x1B[0;34m> git commit -m "$message" '
           '(${ticked.length} files)\x1B[0m');
       final outcome = await GitCommitService.commit(
@@ -222,6 +228,12 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
               '\x1B[0;31m[-] Push failed (exit $pushExit)\x1B[0m');
         }
       }
+    } on HeadProblem catch (e) {
+      if (!mounted) return;
+      _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, e)}\x1B[0m');
+      setState(() => _running = false);
+      context.setDialogRunning(false);
+      return;
     } catch (e) {
       if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
     }

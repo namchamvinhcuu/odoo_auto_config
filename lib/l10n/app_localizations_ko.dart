@@ -256,7 +256,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get gitPullRebaseRefused =>
-      '이 저장소에서 이미 rebase 또는 merge가 진행 중입니다. 먼저 터미널에서 완료하거나 취소하세요.';
+      '이 저장소에서 이미 rebase, merge, cherry-pick 또는 revert가 진행 중입니다. 먼저 터미널에서 완료하거나 취소하세요.';
+
+  @override
+  String gitHeadOtherBranch(String actual, String expected) {
+    return '아무 작업도 하지 않았습니다. 이 저장소는 현재 \"$expected\" 브랜치가 아니라 \"$actual\" 브랜치에 있습니다. 앱 밖에서 전환되었을 수 있습니다. 브랜치를 확인한 후 다시 시도하세요.';
+  }
+
+  @override
+  String get gitHeadDetached =>
+      '아무 작업도 하지 않았습니다. 이 저장소는 어떤 브랜치에도 있지 않습니다(detached HEAD). 먼저 브랜치로 전환하세요.';
 
   @override
   String get gitSelectivePull => '선택 Pull';

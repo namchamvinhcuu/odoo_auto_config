@@ -547,8 +547,20 @@ abstract class AppLocalizations {
   /// No description provided for @gitPullRebaseRefused.
   ///
   /// In en, this message translates to:
-  /// **'A rebase or merge is already in progress in this repo. Finish or abort it in a terminal first.'**
+  /// **'A rebase, merge, cherry-pick or revert is already in progress in this repo. Finish or abort it in a terminal first.'**
   String get gitPullRebaseRefused;
+
+  /// No description provided for @gitHeadOtherBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was done: this repo is now on branch \"{actual}\", not on \"{expected}\". It may have been switched outside this app. Check the branch, then try again.'**
+  String gitHeadOtherBranch(String actual, String expected);
+
+  /// No description provided for @gitHeadDetached.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was done: this repo is not on any branch (detached HEAD). Switch to a branch first.'**
+  String get gitHeadDetached;
 
   /// No description provided for @gitSelectivePull.
   ///

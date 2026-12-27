@@ -32,12 +32,10 @@ class RepoBranchDialog extends StatelessWidget {
       currentBranch: currentBranch,
       branchColor: branchColor,
       onChanged: onChanged,
-      pullDialogBuilder: (name, path, {targetBranch, currentBranch}) =>
-          RepoGitPullDialog(
+      pullDialogBuilder: (name, path, {targetBranch}) => RepoGitPullDialog(
         repoName: name,
         repoPath: path,
         targetBranch: targetBranch,
-        currentBranch: currentBranch,
       ),
       commitDialogBuilder: (name, path) => RepoCommitDialog(
         repoName: name,

@@ -110,12 +110,16 @@ Future<int> runGitWithInput(
 /// `'git'` literal this used to default to — a GUI-launched build has no
 /// `~/.zshrc` PATH, and bare `'git'` there can resolve to a broken system stub
 /// even when a working git sits elsewhere (see the comment on `gitPath`).
+///
+/// Pass [shell] false when [args] hold a branch name: it may contain `&`, which
+/// `cmd.exe` on Windows reads as the end of the command.
 Future<ProcessResult> runGit(
   List<String> args, {
   required String workingDir,
   String? executable,
   Map<String, String>? environment,
   Encoding stdoutEncoding = systemEncoding,
+  bool shell = true,
 }) async {
   // Caller [environment] goes AFTER kGitEnvironment so it can override it.
   // Use it for secrets (see GitTokenService.authEnv) — never put them in args.
@@ -123,7 +127,7 @@ Future<ProcessResult> runGit(
     executable ?? await GitService.gitPath,
     args,
     workingDirectory: workingDir,
-    runInShell: true,
+    runInShell: shell,
     environment: {...kGitEnvironment, ...?environment},
     stdoutEncoding: stdoutEncoding,
   );
@@ -134,12 +138,13 @@ Future<Process> startGit(
   List<String> args, {
   required String workingDir,
   String? executable,
+  bool shell = true,
 }) async {
   return Process.start(
     executable ?? await GitService.gitPath,
     args,
     workingDirectory: workingDir,
-    runInShell: true,
+    runInShell: shell,
     environment: kGitEnvironment,
   );
 }

@@ -47,10 +47,13 @@ class GitPullRebaseService {
       await gitPathExists(workingDir, 'rebase-apply');
 
   /// True when the repo is in the middle of something we must not touch: a
-  /// stopped rebase/`am`, a merge, or unresolved conflicts.
-  static Future<bool> _isBusy(String workingDir) async =>
+  /// stopped rebase/`am`, merge, cherry-pick or revert, or unresolved conflicts.
+  /// (A checkout ends a cherry-pick or revert with only a warning.)
+  static Future<bool> isBusy(String workingDir) async =>
       await isRebaseInProgress(workingDir) ||
       await gitPathExists(workingDir, 'MERGE_HEAD') ||
+      await gitPathExists(workingDir, 'CHERRY_PICK_HEAD') ||
+      await gitPathExists(workingDir, 'REVERT_HEAD') ||
       await _hasUnmergedFiles(workingDir);
 
   /// Whether [name] exists in the `.git` folder of [workingDir].
@@ -84,7 +87,7 @@ class GitPullRebaseService {
   static Future<bool> canOfferPullRebase(String workingDir) async {
     final d = await GitBranchService.loadUpstreamDivergence(workingDir);
     if (!d.hasUpstream || d.ahead == 0 || d.behind == 0) return false;
-    return !await _isBusy(workingDir);
+    return !await isBusy(workingDir);
   }
 
   /// Push was rejected: refresh the remote-tracking ref, then report whether the
@@ -95,7 +98,7 @@ class GitPullRebaseService {
     final fetched = await GitBranchService.fetchThenDiverge(workingDir);
     final d = fetched.divergence;
     if (fetched.fetchFailed || !d.hasUpstream || d.behind == 0) return false;
-    return !await _isBusy(workingDir);
+    return !await isBusy(workingDir);
   }
 
   /// Run `git pull --rebase --autostash`, streaming every output line to
@@ -110,7 +113,7 @@ class GitPullRebaseService {
     String workingDir, {
     required void Function(String line) onOutput,
   }) async {
-    if (await _isBusy(workingDir)) {
+    if (await isBusy(workingDir)) {
       return (outcome: PullRebaseOutcome.refused, exitCode: 0);
     }
     final process = await startGit(

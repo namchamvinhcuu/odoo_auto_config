@@ -59,7 +59,8 @@ const _divergedHint = 'Local and remote have diverged';
 const _pushBehindHint = "The remote has commits you don't have yet";
 const _abortedLine = 'Rebase hit a conflict and was cancelled';
 const _stashConflictLine = 'Rebased, but your uncommitted changes conflicted';
-const _refusedLine = 'A rebase or merge is already in progress';
+const _refusedLine =
+    'A rebase, merge, cherry-pick or revert is already in progress';
 
 Finder _log(String text) => find.textContaining(text, findRichText: true);
 

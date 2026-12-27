@@ -260,7 +260,16 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get gitPullRebaseRefused =>
-      'Repo này đang có rebase hoặc merge dở. Hãy hoàn tất hoặc huỷ nó trong terminal trước.';
+      'Repo này đang có rebase, merge, cherry-pick hoặc revert dở. Hãy hoàn tất hoặc huỷ nó trong terminal trước.';
+
+  @override
+  String gitHeadOtherBranch(String actual, String expected) {
+    return 'Chưa làm gì cả: repo này đang ở nhánh \"$actual\", không phải \"$expected\". Có thể nhánh đã được chuyển ở ngoài app. Hãy kiểm tra lại nhánh rồi thử lại.';
+  }
+
+  @override
+  String get gitHeadDetached =>
+      'Chưa làm gì cả: repo này không ở nhánh nào (detached HEAD). Hãy chuyển sang một nhánh trước.';
 
   @override
   String get gitSelectivePull => 'Pull chọn lọc';
