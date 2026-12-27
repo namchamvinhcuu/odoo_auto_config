@@ -2021,6 +2021,13 @@ class AppLocalizationsVi extends AppLocalizations {
       'Chưa cấu hình tài khoản Git. Thêm tại Settings > Git.';
 
   @override
+  String get gitAccountNameTaken => 'Đã có tài khoản khác dùng tên này.';
+
+  @override
+  String get gitAccountMissing =>
+      'Tài khoản này không còn trong file cấu hình nên không có gì thay đổi. Có thể một cửa sổ khác đã xóa hoặc đổi tên nó.';
+
+  @override
   String get gitAccountsUnreadable =>
       'App không đọc được mục \"gitAccounts\" trong file cấu hình odoo_auto_config.json. Tài khoản của bạn vẫn còn trong file đó. Hãy sửa mục này trong file; trước khi sửa xong, bạn chưa thể thay đổi tài khoản ở đây.';
 

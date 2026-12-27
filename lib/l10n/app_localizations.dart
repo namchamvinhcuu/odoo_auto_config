@@ -3610,6 +3610,18 @@ abstract class AppLocalizations {
   /// **'No Git accounts configured. Add in Settings > Git.'**
   String get noGitAccountsConfigured;
 
+  /// No description provided for @gitAccountNameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'Another account already has this name.'**
+  String get gitAccountNameTaken;
+
+  /// No description provided for @gitAccountMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'This account is no longer in the config file, so nothing was changed. Another window may have removed or renamed it.'**
+  String get gitAccountMissing;
+
   /// No description provided for @gitAccountsUnreadable.
   ///
   /// In en, this message translates to:

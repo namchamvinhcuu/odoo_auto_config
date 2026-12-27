@@ -5,7 +5,11 @@ import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 class GitAccountDialog extends StatefulWidget {
   final Map<String, dynamic>? existing;
 
-  const GitAccountDialog({super.key, this.existing});
+  /// Names of the other accounts: a name identifies its account.
+  final Set<String> takenNames;
+
+  const GitAccountDialog(
+      {super.key, this.existing, this.takenNames = const {}});
 
   @override
   State<GitAccountDialog> createState() => _GitAccountDialogState();
@@ -37,8 +41,12 @@ class _GitAccountDialogState extends State<GitAccountDialog> {
     super.dispose();
   }
 
+  bool get _nameTaken =>
+      widget.takenNames.contains(_nameController.text.trim());
+
   bool get _canSave =>
       _nameController.text.trim().isNotEmpty &&
+      !_nameTaken &&
       _tokenController.text.trim().isNotEmpty;
 
   void _save() {
@@ -65,10 +73,11 @@ class _GitAccountDialogState extends State<GitAccountDialog> {
           children: [
             TextField(
               controller: _nameController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Display Name *',
                 hintText: 'e.g. namchamvinhcuu',
-                border: OutlineInputBorder(),
+                errorText: _nameTaken ? context.l10n.gitAccountNameTaken : null,
+                border: const OutlineInputBorder(),
                 isDense: true,
               ),
               onChanged: (_) => setState(() {}),

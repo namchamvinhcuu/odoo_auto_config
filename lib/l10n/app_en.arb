@@ -788,6 +788,8 @@
   "importDatabase": "Import Database",
   "gitRepositoriesSection": "Git Repositories",
   "noGitAccountsConfigured": "No Git accounts configured. Add in Settings > Git.",
+  "gitAccountNameTaken": "Another account already has this name.",
+  "gitAccountMissing": "This account is no longer in the config file, so nothing was changed. Another window may have removed or renamed it.",
   "gitAccountsUnreadable": "The app cannot read \"gitAccounts\" in its config file odoo_auto_config.json. Your accounts are still in that file. Correct it there; until then accounts cannot be changed here.",
   "demoData": "Demo data",
   "clonedAndAdded": "Cloned and added \"{name}\"",

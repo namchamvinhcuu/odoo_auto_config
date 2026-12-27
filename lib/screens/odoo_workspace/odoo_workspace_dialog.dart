@@ -113,19 +113,13 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
 
       // Load persisted pinned list
       final settings = await StorageService.loadSettings();
-      final saved =
-          (settings[_storageKey] as List?)
-              ?.map((e) => e.toString())
-              .where((r) => allNames.contains(r))
-              .toList() ??
-          [];
+      final saved = StorageService.namesIn(settings, _storageKey)
+          .where((r) => allNames.contains(r))
+          .toList();
 
       // Load persisted selection
       final selectedSet =
-          (settings[_selectionKey] as List?)
-              ?.map((e) => e.toString())
-              .toSet() ??
-          <String>{};
+          StorageService.namesIn(settings, _selectionKey).toSet();
 
       // Build _repos from pinned names
       for (final name in saved) {
@@ -136,6 +130,7 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
         repo.selected = selectedSet.contains(name);
         _repos.add(repo);
       }
+      _sortRepos();
 
       if (mounted) setState(() => _scanning = false);
 
@@ -151,10 +146,12 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
 
       if (mounted) context.setDialogRunning(false);
     } catch (e) {
-      // Error scanning repos — ignore silently
+      debugPrint('[OdooWorkspace] cannot load ${widget.projectPath}: $e');
       if (mounted) {
         setState(() => _scanning = false);
         context.setDialogRunning(false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
       }
     }
   }
@@ -178,19 +175,25 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
     if (!await projectDir.exists()) return repos;
 
     Future<void> scanDir(Directory dir) async {
-      final gitDir = Directory(p.join(dir.path, '.git'));
-      if (await gitDir.exists()) {
-        final relative = p.relative(dir.path, from: widget.projectPath);
-        if (relative != '.' && relative.isNotEmpty) {
-          repos.add(relative);
+      try {
+        // exists() throws too when the folder itself cannot be entered.
+        final gitDir = Directory(p.join(dir.path, '.git'));
+        if (await gitDir.exists()) {
+          final relative = p.relative(dir.path, from: widget.projectPath);
+          if (relative != '.' && relative.isNotEmpty) {
+            repos.add(relative);
+          }
+          return;
         }
-        return;
-      }
 
-      await for (final entity in dir.list(followLinks: false)) {
-        if (entity is Directory && p.basename(entity.path) != '.git') {
-          await scanDir(entity);
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is Directory && p.basename(entity.path) != '.git') {
+            await scanDir(entity);
+          }
         }
+      } on FileSystemException catch (e) {
+        // One folder the user cannot read (Docker data) must not hide the rest.
+        debugPrint('[OdooWorkspace] skipped ${dir.path}: $e');
       }
     }
 
@@ -280,35 +283,38 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
 
   // ── Pin / Unpin ──
 
-  Future<void> _savePinnedList() async {
-    await StorageService.updateSettings((settings) {
-      settings[_storageKey] = _repos.map((r) => r.name).toList();
-      settings[_selectionKey] = _repos
-          .where((r) => r.selected)
-          .map((r) => r.name)
-          .toList();
-    });
-  }
+  // `_repos` is not the whole saved list: a pinned repo that is missing on disk
+  // or was pinned in another window is not in it. So only changes are saved.
 
-  Future<void> _saveSelection() async {
-    await StorageService.updateSettings((settings) {
-      settings[_selectionKey] = _repos
-          .where((r) => r.selected)
-          .map((r) => r.name)
-          .toList();
-    });
-  }
+  Future<void> _savePinned(String name) => StorageService.updateSettings(
+      (settings) =>
+          StorageService.changeNames(settings, _storageKey, add: [name]));
+
+  Future<void> _saveUnpinned(String name) =>
+      StorageService.updateSettings((settings) {
+        StorageService.changeNames(settings, _storageKey, remove: [name]);
+        StorageService.changeNames(settings, _selectionKey, remove: [name]);
+      });
+
+  Future<void> _saveSelected(List<String> names, bool selected) =>
+      StorageService.updateSettings((settings) => StorageService.changeNames(
+            settings,
+            _selectionKey,
+            add: selected ? names : const [],
+            remove: selected ? const [] : names,
+          ));
+
+  void _sortRepos() => _repos.sort(
+      (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   Future<void> _addRepo(String name) async {
     if (_repos.any((r) => r.name == name)) return;
     final repo = RepoInfo(name: name, path: p.join(widget.projectPath, name));
     setState(() {
       _repos.add(repo);
-      _repos.sort(
-        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-      );
+      _sortRepos();
     });
-    await _savePinnedList();
+    await _savePinned(name);
     await _loadRepoStatus(repo);
   }
 
@@ -357,7 +363,7 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
 
   Future<void> _removeRepo(RepoInfo repo) async {
     setState(() => _repos.remove(repo));
-    await _savePinnedList();
+    await _saveUnpinned(repo.name);
   }
 
   Future<void> _cloneRepoToWorkspace() async {
@@ -429,7 +435,7 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
         r.selected = select;
       }
     });
-    _saveSelection();
+    _saveSelected([for (final r in _repos) r.name], select);
   }
 
   // ── Batch actions ──
@@ -1254,7 +1260,7 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
       branchColor: _branchColor,
       onSelectedChanged: (v) {
         setState(() => repo.selected = v);
-        _saveSelection();
+        _saveSelected([repo.name], v);
       },
       onOpenInVscode: () => _openPathInVscode(repo.path),
       onOpenBranchDialog: () => _openRepoBranchDialog(repo),

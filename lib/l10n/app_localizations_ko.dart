@@ -1990,6 +1990,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get noGitAccountsConfigured => '구성된 Git 계정이 없습니다. 설정 > Git에서 추가하세요.';
 
   @override
+  String get gitAccountNameTaken => '이미 이 이름을 사용하는 계정이 있습니다.';
+
+  @override
+  String get gitAccountMissing =>
+      '이 계정이 설정 파일에 더 이상 없어 아무것도 변경되지 않았습니다. 다른 창에서 삭제했거나 이름을 바꿨을 수 있습니다.';
+
+  @override
   String get gitAccountsUnreadable =>
       '앱이 설정 파일 odoo_auto_config.json의 \"gitAccounts\" 항목을 읽을 수 없습니다. 계정은 그 파일에 그대로 있습니다. 파일에서 이 항목을 수정하세요. 수정하기 전에는 여기에서 계정을 변경할 수 없습니다.';
 

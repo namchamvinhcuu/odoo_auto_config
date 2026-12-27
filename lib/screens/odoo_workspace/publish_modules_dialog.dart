@@ -223,7 +223,6 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
       }
 
       // Token: script literal / ~/.secrets/github.env, else default git account
-      final settings = await StorageService.loadSettings();
       if (scriptFile != null) {
         final content = await scriptFile.readAsString();
         // Literal token (old scripts) or GITHUB_TOKEN from ~/.secrets/github.env.
@@ -231,16 +230,7 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
       }
       if (_gitToken.isEmpty) {
         // Fallback: use default account token
-        final accounts = (settings['gitAccounts'] as List?)
-                ?.map((e) => Map<String, dynamic>.from(e as Map))
-                .toList() ??
-            [];
-        final defaultName =
-            (settings['defaultGitAccount'] ?? '').toString();
-        final def = accounts
-            .where((a) => a['name'] == defaultName)
-            .firstOrNull;
-        _gitToken = def?['token']?.toString() ?? '';
+        _gitToken = await StorageService.getDefaultGitToken() ?? '';
       }
 
       // Validate
@@ -271,8 +261,13 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
             final name = p.basename(entity.path);
             if (name.startsWith('.')) continue;
             final gitDir = Directory(p.join(entity.path, '.git'));
-            if (!await gitDir.exists()) {
-              modules.add(name);
+            try {
+              if (!await gitDir.exists()) {
+                modules.add(name);
+              }
+            } on FileSystemException catch (e) {
+              // One folder the user cannot enter must not hide the rest.
+              debugPrint('[PublishModules] skipped ${entity.path}: $e');
             }
           }
         }

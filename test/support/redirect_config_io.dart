@@ -104,12 +104,20 @@ base class RedirectConfigIO extends IOOverrides {
   Future<FileStat> stat(String path) => super.stat(_map(path));
 
   /// Không gọi `super`: bản của SDK bỏ ký tự kết thúc chuỗi của path nên không
-  /// nhận ra symlink. Root zone không có override này.
+  /// nhận ra symlink. Root zone không có override này, trừ khi nó được đặt cho
+  /// mọi zone bằng `IOOverrides.global`.
   @override
   Future<FileSystemEntityType> fseGetType(String path, bool followLinks) {
     final mapped = _map(path);
-    return Zone.root
-        .run(() => FileSystemEntity.type(mapped, followLinks: followLinks));
+    return Zone.root.run(() {
+      final global = IOOverrides.current;
+      IOOverrides.global = null;
+      try {
+        return FileSystemEntity.type(mapped, followLinks: followLinks);
+      } finally {
+        IOOverrides.global = global;
+      }
+    });
   }
 
   @override

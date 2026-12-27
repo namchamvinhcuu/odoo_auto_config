@@ -39,7 +39,7 @@ class GitTab extends ConsumerWidget {
               ),
               FilledButton.icon(
                 onPressed: s.gitLoaded && !s.gitUnreadable
-                    ? () => _addGitAccount(context, notifier)
+                    ? () => _addGitAccount(context, notifier, s.gitAccounts)
                     : null,
                 icon: const Icon(Icons.add),
                 label: const Text('Add Account'),
@@ -65,7 +65,7 @@ class GitTab extends ConsumerWidget {
           else
             ...List.generate(s.gitAccounts.length, (i) {
               final account = s.gitAccounts[i];
-              final name = account['name'] ?? '';
+              final name = SettingsNotifier.gitAccountName(account);
               final username = account['username'] ?? '';
               final email = account['email'] ?? '';
               final isDefault = s.defaultGitAccount == name;
@@ -117,18 +117,20 @@ class GitTab extends ConsumerWidget {
                       if (!isDefault)
                         IconButton(
                           onPressed: () =>
-                              notifier.setDefaultGitAccount(name),
+                              _report(context, notifier.setDefaultGitAccount(name)),
                           icon: const Icon(Icons.star_border),
                           tooltip: 'Set as default',
                         ),
                       IconButton(
                         onPressed: () =>
-                            _editGitAccount(context, notifier, i, account),
+                            _editGitAccount(
+                                context, notifier, s.gitAccounts, account),
                         icon: const Icon(Icons.edit),
                         tooltip: context.l10n.edit,
                       ),
                       IconButton(
-                        onPressed: () => notifier.deleteGitAccount(i),
+                        onPressed: () => _report(
+                            context, notifier.deleteGitAccount(account)),
                         icon: const Icon(Icons.delete),
                         color: Colors.red,
                         tooltip: context.l10n.removeFromList,
@@ -143,24 +145,48 @@ class GitTab extends ConsumerWidget {
     );
   }
 
-  void _addGitAccount(BuildContext context, SettingsNotifier notifier) {
-    AppDialog.show(
-      context: context,
-      builder: (ctx) => GitAccountDialog(),
-    ).then((result) {
-      if (result == null) return;
-      notifier.addGitAccount(result as Map<String, dynamic>);
-    });
+  /// Says why a change was not made. A failed save is shown by its own banner.
+  Future<void> _report(
+      BuildContext context, Future<GitAccountResult> change) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    final message = switch (await change) {
+      GitAccountResult.saved => null,
+      GitAccountResult.nameTaken => l10n.gitAccountNameTaken,
+      GitAccountResult.missing => l10n.gitAccountMissing,
+      GitAccountResult.unreadable => l10n.gitAccountsUnreadable,
+    };
+    if (message == null || !messenger.mounted) return;
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _editGitAccount(BuildContext context, SettingsNotifier notifier,
-      int index, Map<String, dynamic> existing) {
-    AppDialog.show(
+  Future<void> _addGitAccount(BuildContext context, SettingsNotifier notifier,
+      List<Map<String, dynamic>> accounts) async {
+    final result = await AppDialog.show(
       context: context,
-      builder: (ctx) => GitAccountDialog(existing: existing),
-    ).then((result) {
-      if (result == null) return;
-      notifier.editGitAccount(index, result as Map<String, dynamic>);
-    });
+      builder: (ctx) => GitAccountDialog(
+        takenNames: {for (final a in accounts) SettingsNotifier.gitAccountName(a)},
+      ),
+    );
+    if (result == null) return;
+    final change = notifier.addGitAccount(result as Map<String, dynamic>);
+    if (context.mounted) await _report(context, change);
+  }
+
+  Future<void> _editGitAccount(BuildContext context, SettingsNotifier notifier,
+      List<Map<String, dynamic>> accounts, Map<String, dynamic> existing) async {
+    final name = SettingsNotifier.gitAccountName(existing);
+    final result = await AppDialog.show(
+      context: context,
+      builder: (ctx) => GitAccountDialog(
+        existing: existing,
+        takenNames: {for (final a in accounts) SettingsNotifier.gitAccountName(a)}
+          ..remove(name),
+      ),
+    );
+    if (result == null) return;
+    final change =
+        notifier.editGitAccount(existing, result as Map<String, dynamic>);
+    if (context.mounted) await _report(context, change);
   }
 }

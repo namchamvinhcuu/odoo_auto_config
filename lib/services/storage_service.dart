@@ -605,7 +605,9 @@ class StorageService {
     if (accounts.isEmpty) return null;
     final defaultName = (settings['defaultGitAccount'] ?? '').toString();
     final account = defaultName.isNotEmpty
-        ? accounts.where((a) => a['name'] == defaultName).firstOrNull
+        ? accounts
+            .where((a) => (a['name'] ?? '').toString() == defaultName)
+            .firstOrNull
         : accounts.first;
     final token = (account?['token'] ?? '').toString();
     return token.isEmpty ? null : token;
@@ -631,6 +633,21 @@ class StorageService {
       config['settings'] = settings;
       await _writeConfig(config);
     });
+
+  /// The names saved under [key] of [settings]; empty when it is not a list.
+  static List<String> namesIn(Map<String, dynamic> settings, String key) {
+    final saved = settings[key];
+    return saved is List ? saved.map((e) => e.toString()).toList() : [];
+  }
+
+  /// For use inside [updateSettings]: adds and removes only these names, so that
+  /// names this window does not show or know are kept.
+  static void changeNames(Map<String, dynamic> settings, String key,
+      {Iterable<String> add = const [], Iterable<String> remove = const []}) {
+    settings[key] = ({...namesIn(settings, key), ...add}
+          ..removeAll(remove))
+        .toList();
+  }
 
   /// Check if a port is already used by another project
   static Future<String?> checkPortConflict(

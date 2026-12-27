@@ -2044,6 +2044,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'No Git accounts configured. Add in Settings > Git.';
 
   @override
+  String get gitAccountNameTaken => 'Another account already has this name.';
+
+  @override
+  String get gitAccountMissing =>
+      'This account is no longer in the config file, so nothing was changed. Another window may have removed or renamed it.';
+
+  @override
   String get gitAccountsUnreadable =>
       'The app cannot read \"gitAccounts\" in its config file odoo_auto_config.json. Your accounts are still in that file. Correct it there; until then accounts cannot be changed here.';
 
