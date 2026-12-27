@@ -48,7 +48,7 @@ void main() {
     writes = 0;
     failingText = null;
     io = RedirectConfigIO(temp.path)..checkRedirected();
-    io.wrapConfig = (real) => ObservedFile(real, onWrite: (_, contents) async {
+    io.wrapWrites = (real) => ObservedFile(real, onWrite: (_, contents) async {
           if (failingText case final text? when contents.contains(text)) {
             throw const FileSystemException('disk full');
           }

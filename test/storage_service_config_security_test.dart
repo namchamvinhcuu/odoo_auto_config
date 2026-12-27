@@ -152,7 +152,7 @@ void main() {
           'content is written', () async {
         if (existing) await writeExisting({'unknownKey': 42});
         final modesAtWrite = <String>[];
-        io.wrapConfig = (real) => ObservedFile(real,
+        io.wrapWrites = (real) => ObservedFile(real,
             onWrite: (file, _) async => modesAtWrite.add(await modeOf(file)));
 
         await isolated(() => StorageService.addProject({'path': '/p/one'}));
@@ -172,34 +172,72 @@ void main() {
       expectNoSecret(logs);
     }
 
-    Future<void> saveAndExpectSaved() async {
-      await isolated(() => StorageService.addProject({'path': '/p/one'}));
-      final json = await saved();
-      expect(json['projects'], [
-        {'path': '/p/one'},
-      ]);
-      expect(json['profiles'], legacyConfig()['profiles']);
+    /// Không có `gitToken` thì bước lúc khởi động chỉ đổi quyền, không ghi lại.
+    Map<String, dynamic> cleanConfig() {
+      final json = legacyConfig();
+      (json['settings'] as Map).remove('gitToken');
+      return json;
     }
 
-    test('chmod fails: logged without secrets, save completes', () async {
-      await writeExisting(legacyConfig());
+    Future<void> expectNextSaveRestricts() async {
+      expect(await saved(), cleanConfig());
+      io.wrapConfig = null;
+      await isolated(() => StorageService.addProject({'path': '/p/one'}));
+      expect(await modeOf(config), '600');
+    }
+
+    test('startup chmod fails: logged without secrets, next save fixes it',
+        () async {
+      await writeExisting(cleanConfig());
       // chmod thật chạy trên một path tạm không tồn tại nên trả mã lỗi.
       final missing = p.join(temp.path, 'missing', configFileName);
       io.wrapConfig = (real) => ObservedFile(real, reportedPath: missing);
 
-      await saveAndExpectSaved();
+      await isolated(StorageService.secureExistingConfig);
 
       expectOneCleanLog('chmod 600 $missing failed');
+      await expectNextSaveRestricts();
     });
 
-    test('stat throws: logged without secrets, save completes', () async {
-      await writeExisting(legacyConfig());
+    test('startup stat throws: logged without secrets, next save fixes it',
+        () async {
+      await writeExisting(cleanConfig());
       io.wrapConfig = (real) => ObservedFile(real,
           statError: const FileSystemException('stat refused'));
 
-      await saveAndExpectSaved();
+      await isolated(StorageService.secureExistingConfig);
 
       expectOneCleanLog('stat refused');
+      await expectNextSaveRestricts();
+    });
+
+    test('a save that cannot create a private file fails and writes nothing',
+        () async {
+      await writeExisting(legacyConfig(), mode: '600');
+      final before = await config.readAsBytes();
+      // Thư mục chỉ đọc: `.tmp` cũ không xóa được, nhưng vẫn ghi vào được, nên
+      // nếu lần lưu bỏ qua lỗi thì token nằm lại trong một file 644.
+      final stale = File(p.join(temp.path, tempFileName));
+      await stale.writeAsString('stale');
+      await File(p.join(temp.path, lockFileName)).create();
+      Future<void> chmodDir(String mode) async => expect(
+          (await Process.run('chmod', [mode, temp.path])).exitCode, 0);
+      await chmodDir('500');
+
+      Object? error;
+      try {
+        await isolated(() => StorageService.addProject({'path': '/p/one'}));
+      } catch (e) {
+        error = e;
+      } finally {
+        await chmodDir('700');
+      }
+
+      expect(error, isA<FileSystemException>());
+      expectNoSecret(['$error', ...logs]);
+      expect(await stale.readAsString(), 'stale');
+      expect(await config.readAsBytes(), before);
+      expect(await modeOf(config), '600');
     });
   });
 
@@ -246,7 +284,7 @@ void main() {
     setUp(() {
       logs = captureLogs();
       writes = 0;
-      io.wrapConfig =
+      io.wrapWrites =
           (real) => ObservedFile(real, onWrite: (_, _) async => writes++);
     });
 
@@ -370,7 +408,7 @@ void main() {
     test('a save started during its rewrite waits and loses nothing', () async {
       await config.writeAsString(jsonEncode(legacyConfig()));
       Future<void>? save;
-      io.wrapConfig = (real) => ObservedFile(real, onWrite: (_, _) async {
+      io.wrapWrites = (real) => ObservedFile(real, onWrite: (_, _) async {
             if (save != null) return;
             // Có khóa: save phải chờ nên hết giờ. Không khóa: save xong trước
             // rồi bị nội dung cũ ghi đè.
