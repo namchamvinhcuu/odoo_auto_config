@@ -3628,6 +3628,90 @@ abstract class AppLocalizations {
   /// **'Another window has already linked this item to the subdomain \"{subdomain}\", so nothing was changed.'**
   String nginxAlreadyLinked(String subdomain);
 
+  /// No description provided for @folderTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'{path} already exists and is not empty, so nothing was changed.'**
+  String folderTaken(String path);
+
+  /// No description provided for @folderTakenUse.
+  ///
+  /// In en, this message translates to:
+  /// **'To use that folder, close this dialog and choose \"{action}\".'**
+  String folderTakenUse(String action);
+
+  /// No description provided for @folderTakenOtherName.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter another name or choose another folder.'**
+  String get folderTakenOtherName;
+
+  /// No description provided for @folderTakenPostgres.
+  ///
+  /// In en, this message translates to:
+  /// **'If it is a PostgreSQL project, start it with \"docker compose up -d\" in that folder. Otherwise choose another base directory.'**
+  String get folderTakenPostgres;
+
+  /// No description provided for @postgresStartFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The files were created in {path}, but the container did not start: {error}'**
+  String postgresStartFailed(String path, String error);
+
+  /// No description provided for @postgresStartRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Fix the cause, change the port if needed, then create again.'**
+  String get postgresStartRetry;
+
+  /// No description provided for @folderNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a folder name without / or \\.'**
+  String get folderNameInvalid;
+
+  /// No description provided for @folderKept.
+  ///
+  /// In en, this message translates to:
+  /// **'{path} was kept, because the app cannot tell whether the project was saved.'**
+  String folderKept(String path);
+
+  /// No description provided for @postgresDockerUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Docker did not answer, so nothing was created: {error}'**
+  String postgresDockerUnreachable(String error);
+
+  /// No description provided for @postgresContainerExists.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was created, because it would replace the existing container \"{name}\" (folder: {folder}). Start that container instead, or remove it first if you no longer need it.'**
+  String postgresContainerExists(String name, String folder);
+
+  /// No description provided for @venvNotDeletedNoVenv.
+  ///
+  /// In en, this message translates to:
+  /// **'Not deleted: {path} is not a virtual environment (it has no pyvenv.cfg).'**
+  String venvNotDeletedNoVenv(String path);
+
+  /// No description provided for @venvNotDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Not deleted: {path} also holds files that are not part of the virtual environment: {entries}'**
+  String venvNotDeleted(String path, String entries);
+
+  /// No description provided for @venvScanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan failed: {error}'**
+  String venvScanFailed(String error);
+
+  /// No description provided for @nginxFolderNotDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was deleted and the settings were kept: {path} does not hold both nginx.conf and conf.d.'**
+  String nginxFolderNotDeleted(String path);
+
   /// No description provided for @nginxLeftBehind.
   ///
   /// In en, this message translates to:

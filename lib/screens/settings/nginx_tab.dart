@@ -157,9 +157,8 @@ class _NginxTabState extends ConsumerState<NginxTab> {
           await Process.run(docker, ['start', container], runInShell: true);
       if (result.exitCode != 0) {
         // Container doesn't exist - try docker compose up from nginx project dir
-        final confDir = _confDirController.text.trim();
         final nginxRoot =
-            confDir.endsWith('conf.d') ? p.dirname(confDir) : confDir;
+            NginxService.projectRoot(_confDirController.text.trim());
         final composeFile = File(p.join(nginxRoot, 'docker-compose.yml'));
         if (await composeFile.exists()) {
           final composeResult = await Process.run(
@@ -268,9 +267,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
   Future<void> _deleteNginxConfig() async {
     bool deleteFolder = false;
     final confDir = _confDirController.text.trim();
-    // Derive nginx root (parent of conf.d)
-    final nginxRoot =
-        confDir.endsWith('conf.d') ? p.dirname(confDir) : confDir;
+    final nginxRoot = NginxService.projectRoot(confDir);
 
     final confirmed = await AppDialog.show<bool>(
       context: context,
@@ -288,7 +285,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
             children: [
               Text(context.l10n.nginxDeleteConfirmText),
               const SizedBox(height: AppSpacing.xs),
-              Text(confDir,
+              Text(deleteFolder ? nginxRoot : confDir,
                   style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: AppFontSize.sm,
@@ -319,13 +316,26 @@ class _NginxTabState extends ConsumerState<NginxTab> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
     if (deleteFolder) {
+      final l10n = context.l10n;
+      String? problem;
       try {
-        final dir = Directory(nginxRoot);
-        if (await dir.exists()) await dir.delete(recursive: true);
-      } catch (_) {}
+        if (!await NginxService.deleteProject(nginxRoot)) {
+          problem = l10n.nginxFolderNotDeleted(nginxRoot);
+        }
+      } catch (e) {
+        debugPrint('[NginxTab] delete $nginxRoot failed: $e');
+        problem = l10n.failedToDelete(e.toString());
+      }
+      if (!mounted) return;
+      if (problem != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(problem), backgroundColor: Colors.red),
+        );
+        return;
+      }
     }
 
     setState(() {

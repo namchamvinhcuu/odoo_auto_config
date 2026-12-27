@@ -1,8 +1,11 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/models/command_result.dart';
 import 'package:odoo_auto_config/models/venv_config.dart';
 import 'package:odoo_auto_config/models/venv_info.dart';
 import 'command_runner.dart';
+import 'new_folder.dart';
 import 'platform_service.dart';
 
 class VenvService {
@@ -74,16 +77,72 @@ class VenvService {
     );
   }
 
+  /// Throws [FolderTakenException] when the venv folder is in use: `python -m
+  /// venv` would keep the old interpreter and report the new version.
   Future<CommandResult> createVenv(VenvConfig config) async {
+    if (!NewFolder.isValidName(config.venvName)) {
+      throw ArgumentError.value(config.venvName, 'venvName');
+    }
+    final folder = await NewFolder.claim(config.fullPath);
     final targetDir = Directory(config.targetDirectory);
     if (!await targetDir.exists()) {
       await targetDir.create(recursive: true);
     }
 
-    return CommandRunner.run(
+    final result = await CommandRunner.run(
       config.pythonPath,
       ['-m', 'venv', config.fullPath],
     );
+    if (!result.isSuccess) {
+      // A failed run leaves a part of the venv, and a retry would be refused.
+      try {
+        await folder.undo();
+      } catch (e) {
+        debugPrint('[VenvService] could not remove ${config.fullPath}: $e');
+      }
+    }
+    return result;
+  }
+
+  /// What `python -m venv`, virtualenv, uv and pip put in a venv, plus files
+  /// that tools leave in any folder.
+  static final _venvEntries = {
+    'bin', 'include', 'lib', 'lib64', 'share', 'etc', //
+    if (Platform.isWindows) 'scripts',
+    'pyvenv.cfg', '.gitignore', '.lock', 'cachedir.tag', '.ds_store',
+  };
+
+  /// What a venv has in `lib`: a project may have a `lib` folder of its own.
+  static final _venvLibEntries = Platform.isWindows
+      ? RegExp(r'^site-packages$', caseSensitive: false)
+      : RegExp(r'^((python|pypy)[\d.]+t?|\.DS_Store)$');
+
+  /// Deletes the venv at [path] and returns null. When the folder is not a venv
+  /// or holds anything else, such as the sources of a project, deletes nothing
+  /// and returns the names that should not be there (empty: no pyvenv.cfg).
+  Future<List<String>?> deleteVenv(String path) async {
+    // With a trailing separator a link is followed when it is deleted.
+    final dir = Directory(p.normalize(path));
+    if (!await dir.exists()) return null;
+    if (!await File(p.join(dir.path, 'pyvenv.cfg')).exists()) return const [];
+    final others = <String>[];
+    await for (final entity in dir.list(followLinks: false)) {
+      final name = p.basename(entity.path);
+      if (!_venvEntries.contains(name.toLowerCase())) {
+        others.add(name);
+      } else if (entity is Directory &&
+          const {'lib', 'lib64'}.contains(name.toLowerCase())) {
+        await for (final child in entity.list(followLinks: false)) {
+          final childName = p.basename(child.path);
+          if (!_venvLibEntries.hasMatch(childName)) {
+            others.add('$name/$childName');
+          }
+        }
+      }
+    }
+    if (others.isNotEmpty) return others..sort();
+    await dir.delete(recursive: true);
+    return null;
   }
 
   Future<bool> validateVenv(String venvPath) async {

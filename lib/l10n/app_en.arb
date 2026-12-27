@@ -796,6 +796,73 @@
       "subdomain": { "type": "String" }
     }
   },
+  "folderTaken": "{path} already exists and is not empty, so nothing was changed.",
+  "@folderTaken": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
+  "folderTakenUse": "To use that folder, close this dialog and choose \"{action}\".",
+  "@folderTakenUse": {
+    "placeholders": {
+      "action": { "type": "String" }
+    }
+  },
+  "folderTakenOtherName": "Enter another name or choose another folder.",
+  "folderTakenPostgres": "If it is a PostgreSQL project, start it with \"docker compose up -d\" in that folder. Otherwise choose another base directory.",
+  "postgresStartFailed": "The files were created in {path}, but the container did not start: {error}",
+  "@postgresStartFailed": {
+    "placeholders": {
+      "path": { "type": "String" },
+      "error": { "type": "String" }
+    }
+  },
+  "postgresStartRetry": "Fix the cause, change the port if needed, then create again.",
+  "folderNameInvalid": "Enter a folder name without / or \\.",
+  "folderKept": "{path} was kept, because the app cannot tell whether the project was saved.",
+  "@folderKept": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
+  "postgresDockerUnreachable": "Docker did not answer, so nothing was created: {error}",
+  "@postgresDockerUnreachable": {
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "postgresContainerExists": "Nothing was created, because it would replace the existing container \"{name}\" (folder: {folder}). Start that container instead, or remove it first if you no longer need it.",
+  "@postgresContainerExists": {
+    "placeholders": {
+      "name": { "type": "String" },
+      "folder": { "type": "String" }
+    }
+  },
+  "venvNotDeletedNoVenv": "Not deleted: {path} is not a virtual environment (it has no pyvenv.cfg).",
+  "@venvNotDeletedNoVenv": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
+  "venvNotDeleted": "Not deleted: {path} also holds files that are not part of the virtual environment: {entries}",
+  "@venvNotDeleted": {
+    "placeholders": {
+      "path": { "type": "String" },
+      "entries": { "type": "String" }
+    }
+  },
+  "venvScanFailed": "Scan failed: {error}",
+  "@venvScanFailed": {
+    "placeholders": {
+      "error": { "type": "String" }
+    }
+  },
+  "nginxFolderNotDeleted": "Nothing was deleted and the settings were kept: {path} does not hold both nginx.conf and conf.d.",
+  "@nginxFolderNotDeleted": {
+    "placeholders": {
+      "path": { "type": "String" }
+    }
+  },
   "nginxLeftBehind": "Nginx was already set up for {domain} and stays in place.",
   "@nginxLeftBehind": {
     "placeholders": {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/new_folder.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
@@ -72,6 +73,11 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
 
   Future<void> _create() async {
     if (!_isValid) return;
+    if (!NewFolder.isValidName(_folderNameController.text.trim())) {
+      setState(() =>
+          _logLines.add('[ERROR] ${context.l10n.folderNameInvalid}'));
+      return;
+    }
     setState(() {
       _creating = true;
       _logLines.clear();
@@ -101,10 +107,17 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
         );
       }
     } catch (e) {
+      debugPrint('[NginxInitDialog] create failed: $e');
       if (mounted) {
+        final l10n = context.l10n;
         setState(() {
           _creating = false;
-          _logLines.add('[ERROR] $e');
+          if (e is FolderTakenException) {
+            _logLines.add('[ERROR] ${l10n.folderTaken(e.path)}');
+            _logLines.add(l10n.folderTakenUse(l10n.nginxImport));
+          } else {
+            _logLines.add('[ERROR] $e');
+          }
         });
         context.setDialogRunning(false);
       }

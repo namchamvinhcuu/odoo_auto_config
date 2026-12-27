@@ -25,6 +25,7 @@ import 'package:odoo_auto_config/widgets/clone_repository_dialog.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/fake_folder_picker.dart';
+import 'support/folders.dart';
 import 'support/redirect_config_io.dart';
 import 'support/widget_io.dart';
 
@@ -242,6 +243,33 @@ void main() {
       });
     });
   }
+
+  testWidgets('an Odoo project whose folder cannot be deleted stays listed',
+      (tester) async {
+    fill(demo, {'addons/work.py': 'work'});
+    lockFolder(p.join(demo, 'addons'));
+    write('projects', [entry(demo)]);
+    final before = config.readAsStringSync();
+    await tester.runAsync(() async {
+      await open(tester, const OdooProjectsScreen(), 'demo');
+      await tap(tester, inRow('demo', Icons.delete));
+      await tap(tester, find.byType(Checkbox));
+      await tap(tester, find.widgetWithText(FilledButton, l10n.delete));
+      await pumpUntil(tester, 'SnackBar',
+          () => find.byType(SnackBar).evaluate().isNotEmpty);
+      await letSavesFinish();
+      await tester.pump();
+    });
+
+    expect(find.textContaining(l10n.failedToDelete('')), findsOneWidget);
+    expect(tester.widget<SnackBar>(find.byType(SnackBar)).backgroundColor,
+        Colors.red);
+    // Cấu hình nginx của nó cũng được giữ lại.
+    expect(commands, isEmpty);
+    expect(config.readAsStringSync(), before);
+    expect(find.text('demo'), findsOneWidget);
+    expect(snapshot(demo), containsPair('addons/work.py', 'work'));
+  });
 
   testWidgets('the import dialog suggests the next ports when a listed port has '
       'the wrong type', (tester) async {

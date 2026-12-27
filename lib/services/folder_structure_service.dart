@@ -16,6 +16,7 @@ class FolderStructureService {
     final basePath = config.projectPath;
 
     // Create base directory
+    final existed = await Directory(basePath).exists();
     await _createDir(basePath, logs);
 
     // Create odoo symlink to source code
@@ -24,8 +25,8 @@ class FolderStructureService {
         await _createSymlink(
             config.odooSourcePath, p.join(basePath, 'odoo'), logs);
       } on SymlinkPermissionException {
-        // Rollback: delete the created project directory
-        await _rollback(basePath, logs);
+        // Rollback: delete the project directory, only if it was created here
+        if (!existed) await _rollback(basePath, logs);
         rethrow;
       }
     }

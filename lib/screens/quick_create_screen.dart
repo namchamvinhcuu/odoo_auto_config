@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
+import 'package:odoo_auto_config/l10n/app_localizations.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/models/folder_structure_config.dart';
 import 'package:odoo_auto_config/models/json_values.dart';
@@ -12,6 +13,7 @@ import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/services/folder_structure_service.dart';
 import 'package:odoo_auto_config/services/git_token_service.dart';
+import 'package:odoo_auto_config/services/new_folder.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
@@ -97,6 +99,10 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
     final profile = _selectedProfile;
     final projectName = _projectNameController.text.trim();
     if (profile == null || _baseDir.isEmpty || projectName.isEmpty) return;
+    if (!NewFolder.isValidName(projectName)) {
+      setState(() => _logs.add('[ERROR] ${context.l10n.folderNameInvalid}'));
+      return;
+    }
 
     final httpPort = int.tryParse(_httpPortController.text) ?? 8069;
     final lpPort = int.tryParse(_longpollingPortController.text) ?? 8072;
@@ -112,11 +118,12 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
     }
 
     // Before anything is written: a listed folder is a project of the user.
-    final projectPath = p.join(_baseDir, projectName);
-    final listed = (await StorageService.loadProjects())
-        .any((entry) => entry['path'] == projectPath);
+    // A typed base folder may hold doubled separators.
+    final projectPath = p.joinAll(p.split(p.join(_baseDir, projectName)));
+    final listed = await _isListed(projectPath);
 
-    if (!mounted) return;
+    // A second click got here first: two runs must not share one folder.
+    if (!mounted || _creating) return;
     if (listed) {
       setState(() => _logs.add('[ERROR] ${context.l10n.entryPathTaken}'));
       return;
@@ -132,7 +139,9 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
     });
     context.setDialogRunning(true);
 
+    NewFolder? folder;
     try {
+      folder = await NewFolder.claim(projectPath);
       final folderConfig = FolderStructureConfig(
         baseDirectory: _baseDir,
         projectName: projectName,
@@ -265,14 +274,49 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
         _showSymlinkErrorDialog(e.message);
       }
       return;
+    } on FolderTakenException catch (e) {
+      if (mounted) {
+        setState(() {
+          _logs.add('[ERROR] ${l10n.folderTaken(e.path)}');
+          _logs.add(l10n.folderTakenUse(l10n.import_));
+        });
+      }
     } catch (e) {
-      setState(() => _logs.add('[ERROR] $e'));
+      debugPrint('[QuickCreateDialog] create $projectPath failed: $e');
+      if (mounted) setState(() => _logs.add('[ERROR] $e'));
+      if (folder != null) await _undoCreate(folder, l10n);
     } finally {
       if (mounted) {
         setState(() => _creating = false);
         context.setDialogRunning(false);
       }
     }
+  }
+
+  static Future<bool> _isListed(String path) async =>
+      (await StorageService.loadProjects()).any((entry) {
+        final listed = (entry['path'] ?? '').toString();
+        return listed.isNotEmpty && p.equals(listed, path);
+      });
+
+  /// Without this a retry would be refused. A listed folder stays: the save went
+  /// through before the error, or another window added it meanwhile.
+  Future<void> _undoCreate(NewFolder folder, AppLocalizations l10n) async {
+    String line;
+    try {
+      if (await _isListed(folder.path)) return;
+      // An unreadable config loads as an empty list, which says nothing.
+      if (StorageService.isConfigUnreadable) {
+        line = '[WARN] ${l10n.folderKept(folder.path)}';
+      } else {
+        await folder.undo();
+        line = '[=] Rolled back: ${folder.path}';
+      }
+    } catch (e) {
+      debugPrint('[QuickCreateDialog] undo ${folder.path} failed: $e');
+      line = '[WARN] Could not remove ${folder.path}: $e';
+    }
+    if (mounted) setState(() => _logs.add(line));
   }
 
   Future<void> _setupNginx() async {

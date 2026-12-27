@@ -2057,6 +2057,71 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String folderTaken(String path) {
+    return '$path already exists and is not empty, so nothing was changed.';
+  }
+
+  @override
+  String folderTakenUse(String action) {
+    return 'To use that folder, close this dialog and choose \"$action\".';
+  }
+
+  @override
+  String get folderTakenOtherName =>
+      'Enter another name or choose another folder.';
+
+  @override
+  String get folderTakenPostgres =>
+      'If it is a PostgreSQL project, start it with \"docker compose up -d\" in that folder. Otherwise choose another base directory.';
+
+  @override
+  String postgresStartFailed(String path, String error) {
+    return 'The files were created in $path, but the container did not start: $error';
+  }
+
+  @override
+  String get postgresStartRetry =>
+      'Fix the cause, change the port if needed, then create again.';
+
+  @override
+  String get folderNameInvalid => 'Enter a folder name without / or \\.';
+
+  @override
+  String folderKept(String path) {
+    return '$path was kept, because the app cannot tell whether the project was saved.';
+  }
+
+  @override
+  String postgresDockerUnreachable(String error) {
+    return 'Docker did not answer, so nothing was created: $error';
+  }
+
+  @override
+  String postgresContainerExists(String name, String folder) {
+    return 'Nothing was created, because it would replace the existing container \"$name\" (folder: $folder). Start that container instead, or remove it first if you no longer need it.';
+  }
+
+  @override
+  String venvNotDeletedNoVenv(String path) {
+    return 'Not deleted: $path is not a virtual environment (it has no pyvenv.cfg).';
+  }
+
+  @override
+  String venvNotDeleted(String path, String entries) {
+    return 'Not deleted: $path also holds files that are not part of the virtual environment: $entries';
+  }
+
+  @override
+  String venvScanFailed(String error) {
+    return 'Scan failed: $error';
+  }
+
+  @override
+  String nginxFolderNotDeleted(String path) {
+    return 'Nothing was deleted and the settings were kept: $path does not hold both nginx.conf and conf.d.';
+  }
+
+  @override
   String nginxLeftBehind(String domain) {
     return 'Nginx was already set up for $domain and stays in place.';
   }

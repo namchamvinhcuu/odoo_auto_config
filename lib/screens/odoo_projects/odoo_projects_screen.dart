@@ -564,14 +564,11 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
             );
           }
         } catch (e) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(context.l10n.failedToDelete(e.toString())),
-                backgroundColor: Colors.red,
-              ),
-            );
-          }
+          debugPrint(
+              '[OdooProjectsScreen] delete ${project.path} failed: $e');
+          if (mounted) _showError(context.l10n.failedToDelete(e.toString()));
+          // Stays listed, so the user can still find what is left.
+          return;
         }
       }
       final (:warning, :error) = await notifier.deleteProject(project);

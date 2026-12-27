@@ -2034,6 +2034,71 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String folderTaken(String path) {
+    return '$path đã tồn tại và không trống nên không có gì thay đổi.';
+  }
+
+  @override
+  String folderTakenUse(String action) {
+    return 'Để dùng thư mục đó, hãy đóng hộp thoại này và chọn \"$action\".';
+  }
+
+  @override
+  String get folderTakenOtherName =>
+      'Hãy nhập tên khác hoặc chọn thư mục khác.';
+
+  @override
+  String get folderTakenPostgres =>
+      'Nếu đó là project PostgreSQL, hãy khởi động bằng lệnh \"docker compose up -d\" trong thư mục đó. Nếu không, hãy chọn thư mục gốc khác.';
+
+  @override
+  String postgresStartFailed(String path, String error) {
+    return 'Đã tạo các file trong $path nhưng container không khởi động được: $error';
+  }
+
+  @override
+  String get postgresStartRetry =>
+      'Hãy xử lý nguyên nhân, đổi port nếu cần, rồi tạo lại.';
+
+  @override
+  String get folderNameInvalid => 'Hãy nhập tên thư mục không chứa / hoặc \\.';
+
+  @override
+  String folderKept(String path) {
+    return 'Vẫn giữ $path vì app không xác định được project đã được lưu hay chưa.';
+  }
+
+  @override
+  String postgresDockerUnreachable(String error) {
+    return 'Docker không phản hồi nên chưa tạo gì: $error';
+  }
+
+  @override
+  String postgresContainerExists(String name, String folder) {
+    return 'Chưa tạo gì vì sẽ thay thế container \"$name\" đang có (thư mục: $folder). Hãy khởi động container đó, hoặc xóa nó trước nếu không cần nữa.';
+  }
+
+  @override
+  String venvNotDeletedNoVenv(String path) {
+    return 'Chưa xóa: $path không phải môi trường ảo (không có pyvenv.cfg).';
+  }
+
+  @override
+  String venvNotDeleted(String path, String entries) {
+    return 'Chưa xóa: $path còn chứa file không thuộc môi trường ảo: $entries';
+  }
+
+  @override
+  String venvScanFailed(String error) {
+    return 'Quét thất bại: $error';
+  }
+
+  @override
+  String nginxFolderNotDeleted(String path) {
+    return 'Chưa xóa gì và vẫn giữ cài đặt: $path không có đủ nginx.conf và conf.d.';
+  }
+
+  @override
   String nginxLeftBehind(String domain) {
     return 'Nginx đã được cấu hình cho $domain và vẫn còn nguyên.';
   }

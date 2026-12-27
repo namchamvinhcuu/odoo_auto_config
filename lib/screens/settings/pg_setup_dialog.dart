@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/new_folder.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/postgres_service.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
@@ -24,6 +25,9 @@ class _PgSetupDialogState extends State<PgSetupDialog> {
   String _baseDir = '';
   bool _creating = false;
   bool _created = false;
+
+  /// Written by this dialog, but its container did not start.
+  String? _retryDir;
   final List<String> _logLines = [];
 
   @override
@@ -73,6 +77,7 @@ class _PgSetupDialogState extends State<PgSetupDialog> {
         dbPassword: _passwordController.text.trim(),
         hostPort: int.tryParse(_portController.text.trim()) ??
             PostgresService.defaultPort,
+        retryDir: _retryDir,
         onOutput: (line) {
           if (mounted) setState(() => _logLines.add(line));
         },
@@ -91,10 +96,29 @@ class _PgSetupDialogState extends State<PgSetupDialog> {
         );
       }
     } catch (e) {
+      debugPrint('[PgSetupDialog] create failed: $e');
       if (mounted) {
+        final l10n = context.l10n;
         setState(() {
           _creating = false;
-          _logLines.add('[ERROR] $e');
+          switch (e) {
+            case FolderTakenException():
+              _logLines.add('[ERROR] ${l10n.folderTaken(e.path)}');
+              _logLines.add(l10n.folderTakenPostgres);
+            case PostgresContainerExistsException():
+              _logLines.add('[ERROR] ${l10n.postgresContainerExists(
+                  e.name, e.folder.isEmpty ? '-' : e.folder)}');
+            case DockerUnreachableException():
+              _logLines.add(
+                  '[ERROR] ${l10n.postgresDockerUnreachable(e.reason)}');
+            case PostgresStartException():
+              _retryDir = e.projectDir;
+              _logLines.add(
+                  '[ERROR] ${l10n.postgresStartFailed(e.projectDir, e.reason)}');
+              _logLines.add(l10n.postgresStartRetry);
+            default:
+              _logLines.add('[ERROR] $e');
+          }
         });
         context.setDialogRunning(false);
       }

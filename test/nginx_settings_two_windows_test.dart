@@ -1,5 +1,6 @@
 // Regression test cho bug A2 (cài đặt nginx): lưu một ô ở tab Nginx ghi lại cả ba
-// giá trị mà form đã đọc từ trước, nên xóa mất những gì cửa sổ khác vừa đổi.
+// giá trị mà form đã đọc từ trước, nên xóa mất những gì cửa sổ khác vừa đổi. Và bug
+// C12: xóa kèm thư mục thì xóa nhiều hơn những gì dialog hiện ra, rồi giấu lỗi.
 //
 // Config nằm trong thư mục tạm, xem `support/redirect_config_io.dart`. File docker
 // bị chặn nên tab không hỏi docker thật; nó chỉ dò port 80/443 bằng `lsof`.
@@ -19,6 +20,7 @@ import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/fake_folder_picker.dart';
+import 'support/folders.dart';
 import 'support/redirect_config_io.dart';
 import 'support/widget_io.dart';
 
@@ -218,6 +220,116 @@ void main() {
         'unknown': 1,
       });
       expect(Directory(confDir).existsSync(), isTrue);
+    });
+
+    group('delete with the folder', () {
+      late String root;
+
+      setUp(() => root = p.dirname(confDir));
+
+      /// Mở dialog xóa, tích ô xóa thư mục rồi bấm Delete.
+      Future<void> deleteFolder(WidgetTester tester,
+          {bool isOpen = false}) async {
+        if (!isOpen) await open(tester, find.text('.old.test'));
+        await tap(tester, find.byIcon(Icons.delete));
+        Finder shown(String path) => find.descendant(
+            of: find.byType(AlertDialog), matching: find.text(path));
+        expect(shown(confDir), findsOneWidget);
+
+        await tap(tester, find.byType(Checkbox));
+        expect(shown(root), findsOneWidget);
+        expect(shown(confDir), findsNothing);
+        await tap(tester, find.widgetWithText(FilledButton, l10n.delete));
+      }
+
+      testWidgets('shows the project folder, and deletes only that',
+          (tester) async {
+        fill(root, {'nginx.conf': 'a', 'conf.d/a.conf': 'a', 'certs/x': 'x'});
+        final other = p.join(temp.path, 'other');
+        final before = fill(other, userFiles);
+        write(loaded());
+        await tester.runAsync(() async {
+          await deleteFolder(tester);
+          await pumpUntil(tester, 'tab trống',
+              () => find.text(l10n.nginxInitCreate).evaluate().isNotEmpty);
+          await idle(tester);
+        });
+
+        expectSaved({
+          'confDir': '',
+          'domainSuffix': '',
+          'containerName': 'nginx',
+          'unknown': 1,
+        });
+        expect(snapshot(temp.path).keys, isNot(contains('nginx')));
+        expect(snapshot(other), before);
+      });
+
+      testWidgets('clears the settings when the folder is already gone',
+          (tester) async {
+        write(loaded());
+        await tester.runAsync(() async {
+          await open(tester, find.text('.old.test'));
+          Directory(root).deleteSync(recursive: true);
+          await deleteFolder(tester, isOpen: true);
+          await pumpUntil(tester, 'tab trống',
+              () => find.text(l10n.nginxInitCreate).evaluate().isNotEmpty);
+          await idle(tester);
+        });
+
+        expectSaved({
+          'confDir': '',
+          'domainSuffix': '',
+          'containerName': 'nginx',
+          'unknown': 1,
+        });
+      });
+
+      for (final (name, files, locked, message) in <(
+        String,
+        Map<String, String>,
+        bool,
+        String Function(String root)
+      )>[
+        (
+          'it is not an nginx project',
+          {...userFiles, 'conf.d/a.conf': 'a'},
+          false,
+          l10n.nginxFolderNotDeleted
+        ),
+        (
+          'the delete fails',
+          {'nginx.conf': 'a', 'conf.d/a.conf': 'a'},
+          true,
+          (_) => l10n.failedToDelete('')
+        ),
+      ]) {
+        testWidgets('says so and keeps the settings when $name',
+            (tester) async {
+          final before = fill(root, files);
+          if (locked) lockFolder(confDir);
+          write(loaded());
+          await tester.runAsync(() async {
+            await deleteFolder(tester);
+            await pumpUntil(
+                tester,
+                'thông báo không xóa được',
+                () => find
+                    .textContaining(message(root))
+                    .evaluate()
+                    .isNotEmpty);
+            await idle(tester);
+          });
+
+          // Lỗi giữa chừng có thể đã xóa file khác, nhưng không phải file này.
+          expect(
+              snapshot(root),
+              locked ? containsPair('conf.d/a.conf', 'a') : before);
+          expectSaved(loaded());
+          expect(find.text('.old.test'), findsOneWidget);
+          expect(find.text(l10n.nginxDeleted), findsNothing);
+        });
+      }
     });
 
     group('without a conf folder', () {

@@ -1,4 +1,6 @@
 class PostgresTemplates {
+  static const containerName = 'postgres_db';
+
   static String dockerCompose() {
     return r'''services:
   postgres_db:
@@ -24,7 +26,7 @@ class PostgresTemplates {
     required int hostPort,
   }) {
     return '''IMAGE=postgres:16-alpine
-CONTAINER_NAME=postgres_db
+CONTAINER_NAME=$containerName
 
 POSTGRES_DB=postgres
 POSTGRES_USER=$user

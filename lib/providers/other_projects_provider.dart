@@ -290,7 +290,10 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
       try {
         final dir = Directory(workspace.path);
         if (await dir.exists()) await dir.delete(recursive: true);
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[OtherProjectsProvider] delete ${workspace.path} failed: $e');
+        error = [?error, e.toString()].join('\n');
+      }
     }
     await StorageService.removeWorkspace(workspace.path);
     await reloadList();

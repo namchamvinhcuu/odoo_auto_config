@@ -2002,6 +2002,69 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String folderTaken(String path) {
+    return '$path이(가) 이미 존재하고 비어 있지 않아 아무것도 변경되지 않았습니다.';
+  }
+
+  @override
+  String folderTakenUse(String action) {
+    return '해당 폴더를 사용하려면 이 대화 상자를 닫고 \"$action\"을(를) 선택하세요.';
+  }
+
+  @override
+  String get folderTakenOtherName => '다른 이름을 입력하거나 다른 폴더를 선택하세요.';
+
+  @override
+  String get folderTakenPostgres =>
+      'PostgreSQL 프로젝트라면 해당 폴더에서 \"docker compose up -d\"로 시작하세요. 아니라면 다른 기본 디렉토리를 선택하세요.';
+
+  @override
+  String postgresStartFailed(String path, String error) {
+    return '$path에 파일을 만들었지만 컨테이너가 시작되지 않았습니다: $error';
+  }
+
+  @override
+  String get postgresStartRetry => '원인을 해결하고 필요하면 포트를 변경한 다음 다시 생성하세요.';
+
+  @override
+  String get folderNameInvalid => '/ 또는 \\ 없이 폴더 이름을 입력하세요.';
+
+  @override
+  String folderKept(String path) {
+    return '프로젝트가 저장되었는지 확인할 수 없어 $path을(를) 그대로 두었습니다.';
+  }
+
+  @override
+  String postgresDockerUnreachable(String error) {
+    return 'Docker가 응답하지 않아 아무것도 만들지 않았습니다: $error';
+  }
+
+  @override
+  String postgresContainerExists(String name, String folder) {
+    return '기존 컨테이너 \"$name\"(폴더: $folder)을(를) 대체하게 되므로 아무것도 만들지 않았습니다. 해당 컨테이너를 시작하거나, 더 이상 필요 없으면 먼저 삭제하세요.';
+  }
+
+  @override
+  String venvNotDeletedNoVenv(String path) {
+    return '삭제하지 않음: $path은(는) 가상 환경이 아닙니다(pyvenv.cfg 없음).';
+  }
+
+  @override
+  String venvNotDeleted(String path, String entries) {
+    return '삭제하지 않음: $path에 가상 환경에 속하지 않는 파일이 있습니다: $entries';
+  }
+
+  @override
+  String venvScanFailed(String error) {
+    return '스캔 실패: $error';
+  }
+
+  @override
+  String nginxFolderNotDeleted(String path) {
+    return '아무것도 삭제하지 않았고 설정도 유지했습니다: $path에 nginx.conf와 conf.d가 모두 있지 않습니다.';
+  }
+
+  @override
   String nginxLeftBehind(String domain) {
     return '$domain에 대한 Nginx 설정은 이미 완료되어 그대로 남아 있습니다.';
   }

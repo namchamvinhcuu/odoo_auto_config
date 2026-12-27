@@ -7,6 +7,7 @@ import 'package:odoo_auto_config/models/python_info.dart';
 import 'package:odoo_auto_config/models/venv_config.dart';
 import 'package:odoo_auto_config/models/venv_info.dart';
 import 'package:odoo_auto_config/providers/venv_provider.dart';
+import 'package:odoo_auto_config/services/new_folder.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/python_checker_service.dart';
 import 'package:odoo_auto_config/services/venv_service.dart';
@@ -65,8 +66,8 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
     });
   }
 
-  Future<void> _registerVenv(VenvInfo venv) async {
-    await ref.read(venvProvider.notifier).register(venv);
+  Future<void> _registerVenv(VenvInfo venv, VenvNotifier notifier) async {
+    await notifier.register(venv);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.registeredVenv(venv.name))),
@@ -76,6 +77,7 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
 
   Future<void> _deleteVenv(VenvInfo venv) async {
     bool deleteFiles = false;
+    final notifier = ref.read(venvProvider.notifier);
 
     final confirmed = await AppDialog.show<bool>(
       context: context,
@@ -130,10 +132,19 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
 
     if (confirmed == true) {
       if (deleteFiles) {
+        // Not deleted → stays listed, so the user can still find it.
         try {
-          final dir = Directory(venv.path);
-          if (await dir.exists()) {
-            await dir.delete(recursive: true);
+          final others = await _venvService.deleteVenv(venv.path);
+          if (others != null) {
+            if (mounted) {
+              _showError(others.isEmpty
+                  ? context.l10n.venvNotDeletedNoVenv(venv.path)
+                  : context.l10n.venvNotDeleted(
+                      venv.path,
+                      [...others.take(5), if (others.length > 5) '…']
+                          .join(', ')));
+            }
+            return;
           }
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -141,17 +152,12 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
             );
           }
         } catch (e) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(context.l10n.failedToDelete(e.toString())),
-                backgroundColor: Colors.red,
-              ),
-            );
-          }
+          debugPrint('[VenvScreen] delete ${venv.path} failed: $e');
+          if (mounted) _showError(context.l10n.failedToDelete(e.toString()));
+          return;
         }
       }
-      await ref.read(venvProvider.notifier).remove(venv.path);
+      await notifier.remove(venv.path);
     }
   }
 
@@ -248,84 +254,108 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
     }
   }
 
+  /// A tab switch disposes this screen while a venv is created or a folder is
+  /// scanned: the work must still finish and register what it found.
+  void _log(String line) {
+    if (mounted) setState(() => _logs.add(line));
+  }
+
   Future<void> _createVenv() async {
-    if (_selectedPython == null || _targetDir.isEmpty) return;
+    final python = _selectedPython;
+    if (python == null || _targetDir.isEmpty) return;
+    final l10n = context.l10n;
+    final notifier = ref.read(venvProvider.notifier);
+    final config = VenvConfig(
+      pythonPath: python.executablePath,
+      targetDirectory: _targetDir,
+      venvName: _venvNameController.text.trim(),
+    );
 
     setState(() {
       _creating = true;
       _logs.clear();
-      _logs.add('[+] Starting venv creation...');
-      _logs.add('    Python: ${_selectedPython!.executablePath}');
-      _logs.add('    Target: $_targetDir${Platform.pathSeparator}${_venvNameController.text}');
     });
-
-    final config = VenvConfig(
-      pythonPath: _selectedPython!.executablePath,
-      targetDirectory: _targetDir,
-      venvName: _venvNameController.text,
-    );
-
-    final result = await _venvService.createVenv(config);
-
-    setState(() {
-      if (result.isSuccess) {
-        _logs.add('[+] Virtual environment created successfully!');
-        if (result.stdout.isNotEmpty) _logs.add(result.stdout);
-      } else {
-        _logs.add('[ERROR] Failed to create virtual environment');
-        if (result.stderr.isNotEmpty) _logs.add(result.stderr);
+    try {
+      if (!NewFolder.isValidName(config.venvName)) {
+        _log('[ERROR] ${l10n.folderNameInvalid}');
+        return;
       }
-      _creating = false;
-    });
+      _log('[+] Starting venv creation...');
+      _log('    Python: ${config.pythonPath}');
+      _log('    Target: ${config.fullPath}');
 
-    if (result.isSuccess) {
+      final result = await _venvService.createVenv(config);
+      if (!result.isSuccess) {
+        _log('[ERROR] Failed to create virtual environment');
+        // Debian explains a missing python3-venv on stdout.
+        if (result.stdout.isNotEmpty) _log(result.stdout);
+        if (result.stderr.isNotEmpty) _log(result.stderr);
+        return;
+      }
+      _log('[+] Virtual environment created successfully!');
+      if (result.stdout.isNotEmpty) _log(result.stdout);
+
       final valid = await _venvService.validateVenv(config.fullPath);
-      setState(() {
-        if (valid) {
-          _logs.add('[+] Venv validated: Python executable found');
-          _logs.add('[+] Auto-registering venv...');
-        } else {
-          _logs.add('[WARN] Venv created but Python executable not found');
-        }
-      });
+      if (valid) {
+        _log('[+] Venv validated: Python executable found');
+        _log('[+] Auto-registering venv...');
+      } else {
+        _log('[WARN] Venv created but Python executable not found');
+      }
       // Auto-register after creation
       final newVenv = VenvInfo(
         path: config.fullPath,
-        pythonVersion: _selectedPython!.version,
+        pythonVersion: python.version,
         pipVersion: '',
         isValid: valid,
-        label: _venvNameController.text,
+        label: config.venvName,
       );
-      await _registerVenv(newVenv);
-      setState(() {
-        _logs.add('[+] Venv registered successfully!');
-      });
+      await _registerVenv(newVenv, notifier);
+      _log('[+] Venv registered successfully!');
+    } on FolderTakenException catch (e) {
+      _log('[ERROR] ${l10n.folderTaken(e.path)}');
+      _log(l10n.folderTakenOtherName);
+    } catch (e) {
+      debugPrint('[VenvScreen] create ${config.fullPath} failed: $e');
+      _log('[ERROR] $e');
+    } finally {
+      if (mounted) setState(() => _creating = false);
     }
   }
 
   Future<void> _scanForVenvs() async {
     if (_scanDir.isEmpty) return;
+    final notifier = ref.read(venvProvider.notifier);
+    final registeredVenvs =
+        ref.read(venvProvider).valueOrNull?.registeredVenvs ?? [];
 
     setState(() {
       _scanning = true;
       _foundVenvs = [];
     });
 
-    final results = await _venvService.scanForVenvs(_scanDir);
+    try {
+      final results = await _venvService.scanForVenvs(_scanDir);
+      if (mounted) setState(() => _foundVenvs = results);
 
-    // Auto-register all found venvs
-    final registeredVenvs =
-        ref.read(venvProvider).valueOrNull?.registeredVenvs ?? [];
-    for (final venv in results) {
-      if (venv.isValid && !registeredVenvs.any((v) => v.path == venv.path)) {
-        await ref.read(venvProvider.notifier).register(venv);
+      // Auto-register all found venvs
+      for (final venv in results) {
+        if (venv.isValid && !registeredVenvs.any((v) => v.path == venv.path)) {
+          await notifier.register(venv);
+        }
       }
+    } catch (e) {
+      debugPrint('[VenvScreen] scan $_scanDir failed: $e');
+      if (mounted) _showError(context.l10n.venvScanFailed(e.toString()));
+    } finally {
+      if (mounted) setState(() => _scanning = false);
     }
+  }
 
-    setState(() {
-      _foundVenvs = results;
-      _scanning = false;
-    });
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
+    );
   }
 
   @override
@@ -553,7 +583,8 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
                 // Actions
                 if (showRegister && !isAlreadyRegistered)
                   IconButton(
-                    onPressed: () => _registerVenv(venv),
+                    onPressed: () =>
+                        _registerVenv(venv, ref.read(venvProvider.notifier)),
                     icon: const Icon(Icons.bookmark_add),
                     tooltip: context.l10n.registerThisVenv,
                   ),

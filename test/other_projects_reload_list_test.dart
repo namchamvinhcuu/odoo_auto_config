@@ -1,5 +1,6 @@
 // Regression test cho bug A18: cửa sổ khác lưu bất cứ gì (kể cả đổi giao diện) cũng
-// làm Other Projects xóa hết badge git rồi chạy lại `git fetch` trong mọi repo.
+// làm Other Projects xóa hết badge git rồi chạy lại `git fetch` trong mọi repo. Và
+// `deleteWorkspace` nuốt lỗi khi không xóa được thư mục.
 //
 // `loadBranchStatus` là bản giả ghi lại repo được đo, nên không có lệnh git nào
 // chạy. Config nằm trong thư mục tạm, xem `support/redirect_config_io.dart`.
@@ -16,6 +17,7 @@ import 'package:odoo_auto_config/models/workspace_info.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/folders.dart';
 import 'support/redirect_config_io.dart';
 
 class _MeasuringNotifier extends OtherProjectsNotifier {
@@ -153,6 +155,30 @@ void main() {
 
       expect(notifier().measured, measured);
       expect(badges(), expected);
+    });
+  }
+
+  for (final fails in [false, true]) {
+    test(
+        'deleting a workspace with its files '
+        '${fails ? 'reports a folder that cannot be deleted' : 'works'}',
+        () async {
+      final path = p.join(io.tempDir, 'repo');
+      fill(path, {'src/main.py': 'work'});
+      if (fails) lockFolder(p.join(path, 'src'));
+      final repo = {'name': 'repo', 'path': path};
+      await config.writeAsString(jsonEncode({
+        'workspaces': [repo, entry('b')],
+      }));
+
+      final result = await isolated(() => notifier()
+          .deleteWorkspace(WorkspaceInfo.fromJson(repo), deleteFiles: true));
+      await pumpEventQueue();
+
+      expect(result.warning, isNull);
+      expect(result.error, fails ? contains(path) : isNull);
+      expect(Directory(path).existsSync(), fails);
+      expect(listed(), ['/w/b']);
     });
   }
 

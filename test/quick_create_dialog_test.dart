@@ -1,7 +1,7 @@
 // Regression test cho bug A5/A19: Quick Create ghi config mà không qua provider, nên
 // đóng bằng ESC thì danh sách cũ, và cú bấm kế tiếp xóa mất subdomain vừa đặt; dialog
 // đóng được giữa lúc cài nginx; port viết thành chữ làm dialog quay vòng mãi. Tạo
-// vào thư mục của một project đã có thì ghi đè file của project đó.
+// vào thư mục của một project đã có thì ghi đè file của project đó (A1/C4/D2).
 //
 // Màn hình, provider và file đều là thật, trong thư mục tạm, xem
 // `support/redirect_config_io.dart`. Mọi lệnh của `NginxService` là bản giả; lệnh
@@ -27,20 +27,25 @@ import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/folders.dart';
 import 'support/mapped_config_io.dart';
 import 'support/redirect_config_io.dart';
 import 'support/widget_io.dart';
 
-/// Notifier thật; [beforeAdd] chạy ngay trước khi project mới được lưu.
+/// Notifier thật; [beforeAdd] và [afterAdd] chạy ngay trước và sau khi project mới
+/// được lưu.
 class _ObservedNotifier extends OdooProjectsNotifier {
-  _ObservedNotifier(this.beforeAdd);
+  _ObservedNotifier(this.beforeAdd, this.afterAdd);
 
   final void Function() beforeAdd;
+  final void Function() afterAdd;
 
   @override
-  Future<PatchResult> addProject(ProjectInfo project) {
+  Future<PatchResult> addProject(ProjectInfo project) async {
     beforeAdd();
-    return super.addProject(project);
+    final result = await super.addProject(project);
+    afterAdd();
+    return result;
   }
 }
 
@@ -55,6 +60,10 @@ void main() {
   late String demo;
   late ProviderContainer container;
   late void Function() beforeAdd;
+  late void Function() afterAdd;
+
+  /// Path được chuyển đi chỗ khác, xem [MappedConfigIO.files].
+  late Map<String, String> mapped;
 
   /// Lệnh reload nginx phải chờ gate này, nếu có.
   Completer<void>? reloadGate;
@@ -113,11 +122,11 @@ void main() {
     }));
 
     // Dialog chỉ xem file token có tồn tại không: cho nó một chỗ trống.
-    IOOverrides.global = MappedConfigIO(temp.path, {
+    mapped = {
       ...nginxSystemFiles,
       GitTokenService.envFilePath: 'no-github.env',
-    })
-      ..checkRedirected();
+    };
+    IOOverrides.global = MappedConfigIO(temp.path, mapped)..checkRedirected();
     addTearDown(() => IOOverrides.global = null);
 
     reloadGate = null;
@@ -136,9 +145,10 @@ void main() {
     };
 
     beforeAdd = () {};
+    afterAdd = () {};
     container = ProviderContainer(overrides: [
-      odooProjectsProvider
-          .overrideWith(() => _ObservedNotifier(() => beforeAdd())),
+      odooProjectsProvider.overrideWith(
+          () => _ObservedNotifier(() => beforeAdd(), () => afterAdd())),
     ]);
     addTearDown(container.dispose);
   });
@@ -175,10 +185,11 @@ void main() {
         () => field(l10n.projectName).evaluate().isNotEmpty);
   }
 
-  /// Điền form cho project `demo` rồi bấm Create Project.
-  Future<void> create(WidgetTester tester) async {
-    await tester.enterText(field(l10n.baseDirectory), baseDir);
-    await tester.enterText(field(l10n.projectName), 'demo');
+  /// Điền form cho project [name] trong [base] rồi bấm Create Project.
+  Future<void> create(WidgetTester tester,
+      {String name = 'demo', String? base}) async {
+    await tester.enterText(field(l10n.baseDirectory), base ?? baseDir);
+    await tester.enterText(field(l10n.projectName), name);
     await tester.pump();
     await tap(tester, find.widgetWithText(FilledButton, l10n.createProject));
   }
@@ -256,6 +267,201 @@ void main() {
           isNotNull);
     });
   }
+
+  testWidgets('a listed folder is refused when the base folder ends with //',
+      (tester) async {
+    writeProjects([
+      {'name': 'theirs', 'path': demo},
+    ]);
+    final before = config.readAsStringSync();
+    await tester.runAsync(() async {
+      await open(tester);
+      await create(tester, base: '$baseDir//');
+      await log(tester, l10n.entryPathTaken);
+    });
+
+    expect(config.readAsStringSync(), before);
+    expect(snapshot(baseDir), isEmpty);
+  });
+
+  testWidgets('an entry without a path does not count as listed',
+      (tester) async {
+    // Với `p.equals`, path trống là thư mục hiện tại.
+    Directory(demo).createSync();
+    final cwd = Directory.current;
+    addTearDown(() => Directory.current = cwd);
+    Directory.current = demo;
+    writeProjects([
+      {'name': 'no path'},
+      {'name': 'empty path', 'path': ''},
+    ]);
+    await tester.runAsync(() async {
+      await open(tester);
+      await createDone(tester);
+    });
+
+    expect(savedProjects().last['path'], demo);
+    expect(snapshot(demo), contains('odoo.conf'));
+  });
+
+  testWidgets('a folder with files that is not listed is refused, unchanged',
+      (tester) async {
+    final before = fill(demo, userFiles);
+    await tester.runAsync(() async {
+      await open(tester);
+      await create(tester);
+      await log(tester, '[ERROR] ${l10n.folderTaken(demo)}');
+    });
+
+    expect(snapshot(demo), before);
+    expect(savedProjects(), isEmpty);
+    expect(find.text(l10n.folderTakenUse(l10n.import_)), findsOneWidget);
+    expect(find.text(l10n.done), findsNothing);
+    expect(tester.widget<IconButton>(closeButton()).onPressed, isNotNull);
+  });
+
+  // Tên thứ hai trông như một thư mục chưa có, cho tới khi có `missing`.
+  for (final name in ['..', 'missing/../demo']) {
+    testWidgets('the name "$name" is refused before anything is written',
+        (tester) async {
+      fill(demo, userFiles);
+      final before = snapshot(baseDir);
+      await tester.runAsync(() async {
+        await open(tester);
+        await create(tester, name: name);
+        await log(tester, '[ERROR] ${l10n.folderNameInvalid}');
+      });
+
+      expect(snapshot(baseDir), before);
+      expect(savedProjects(), isEmpty);
+      expect(
+          tester
+              .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, l10n.createProject))
+              .onPressed,
+          isNotNull);
+    });
+  }
+
+  Future<void> createEnabled(WidgetTester tester) => pumpUntil(
+      tester,
+      'nút Create bật lại',
+      () => find.text(l10n.createProject).evaluate().isNotEmpty);
+
+  for (final exists in [false, true]) {
+    testWidgets(
+        'a failure after the folder is filled leaves '
+        '${exists ? 'the empty folder that was there' : 'no folder'}, '
+        'and a retry works', (tester) async {
+      final source = p.join(temp.path, 'source');
+      final sourceBefore = fill(source, {'odoo-bin': 'x', 'addons/a.py': 'a'});
+      config.writeAsStringSync(jsonEncode({
+        ...saved(),
+        'profiles': [
+          Profile(
+                  id: '1',
+                  name: 'dev',
+                  venvPath: '/v',
+                  odooBinPath: '/o/odoo-bin',
+                  odooSourcePath: source)
+              .toJson(),
+        ],
+      }));
+      if (exists) fill(demo, {'.DS_Store': '\x00\x01'});
+      final before = snapshot(baseDir);
+      // Ghi README.md thì lỗi, sau khi link odoo và odoo.conf đã có.
+      final readme = p.join(demo, 'README.md');
+      mapped[readme] = 'no-such-dir/README.md';
+
+      await tester.runAsync(() async {
+        await open(tester);
+        await create(tester);
+        await log(tester, 'Rolled back: $demo');
+        await createEnabled(tester);
+        expect(find.textContaining('Written: ${p.join(demo, 'odoo.conf')}'),
+            findsOneWidget);
+        expect(find.textContaining('[ERROR] '), findsOneWidget);
+        expect(find.text(l10n.done), findsNothing);
+        expect(snapshot(baseDir), before);
+        expect(snapshot(source), sourceBefore);
+        expect(savedProjects(), isEmpty);
+
+        mapped.remove(readme);
+        await createDone(tester);
+      });
+
+      expect(savedProjects().single['path'], demo);
+      expect(
+          snapshot(demo),
+          allOf(containsPair('odoo', '-> $source'), contains('README.md'),
+              contains('ignore_repos.txt')));
+      expect(snapshot(source), sourceBefore);
+    });
+  }
+
+  // Gõ thừa dấu / ở cuối thư mục gốc: path được lưu phải là path dùng để dọn.
+  for (final end in ['', '//']) {
+    testWidgets(
+        'a failure after the project was listed keeps its folder'
+        '${end.isEmpty ? '' : ', also when the base folder ends with $end'}',
+        (tester) async {
+      afterAdd = () => throw StateError('after the save');
+      await tester.runAsync(() async {
+        await open(tester);
+        await create(tester, base: '$baseDir$end');
+        await log(tester, '[ERROR] Bad state: after the save');
+        // Nút chỉ bật lại sau khi đã quyết định có dọn thư mục hay không.
+        await createEnabled(tester);
+      });
+
+      expect(savedProjects().single['path'], demo);
+      expect(snapshot(baseDir), contains('demo/odoo.conf'));
+      expect(find.textContaining('Rolled back'), findsNothing);
+    });
+  }
+
+  testWidgets('a failure while the config is unreadable keeps the folder, which '
+      'may be listed', (tester) async {
+    addTearDown(StorageService.resetUnreadableConfig);
+    beforeAdd = () {
+      config.writeAsStringSync('{"projects": [');
+      throw StateError('before the save');
+    };
+    await tester.runAsync(() async {
+      await open(tester);
+      await create(tester);
+      await log(tester, '[WARN] ${l10n.folderKept(demo)}');
+      await createEnabled(tester);
+    });
+
+    expect(config.readAsStringSync(), '{"projects": [');
+    expect(snapshot(demo), contains('odoo.conf'));
+    expect(find.textContaining('Rolled back'), findsNothing);
+  });
+
+  testWidgets('a double click creates the project once', (tester) async {
+    var added = 0;
+    beforeAdd = () => added++;
+    await tester.runAsync(() async {
+      await open(tester);
+      await tester.enterText(field(l10n.baseDirectory), baseDir);
+      await tester.enterText(field(l10n.projectName), 'demo');
+      await tester.pump();
+      final button = find.widgetWithText(FilledButton, l10n.createProject);
+      // Không vẽ lại ở giữa: nút chưa kịp tắt.
+      await tester.tap(button);
+      await tester.tap(button);
+      await pumpUntil(tester, 'project được tạo',
+          () => find.text(l10n.done).evaluate().isNotEmpty);
+      await savesDone();
+      await tester.pump();
+    });
+
+    expect(added, 1);
+    expect(find.textContaining('[ERROR]'), findsNothing);
+    expect(savedProjects().single['path'], demo);
+    expect(snapshot(demo), contains('odoo.conf'));
+  });
 
   for (final (name, close) in <(String, Future<void> Function(WidgetTester))>[
     ('ESC', pressEscape),
@@ -384,9 +590,12 @@ void main() {
       await open(tester);
       await create(tester);
       await log(tester, '[ERROR] ${l10n.entryPathTaken}');
+      await createEnabled(tester);
     });
 
     expect(savedProjects(), [theirs]);
+    // Thư mục giờ là của project kia.
+    expect(snapshot(demo), contains('odoo.conf'));
     expect(find.text(l10n.done), findsNothing);
     expect(find.text(l10n.setupNginx), findsNothing);
     expect(tester.widget<IconButton>(closeButton()).onPressed, isNotNull);

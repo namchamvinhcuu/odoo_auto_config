@@ -6,6 +6,7 @@ import 'package:odoo_auto_config/models/command_result.dart';
 import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'command_runner.dart';
+import 'new_folder.dart';
 import 'platform_service.dart';
 import 'storage_service.dart';
 
@@ -15,9 +16,8 @@ class NginxService {
   static Future<bool> isMkcertAvailable() async {
     try {
       final mkcert = await PlatformService.mkcertPath;
-      final result =
-          await Process.run(mkcert, ['-version'], runInShell: true);
-      return result.exitCode == 0;
+      final result = await runCommand(mkcert, ['-version']);
+      return result.isSuccess;
     } catch (_) {
       return false;
     }
@@ -124,6 +124,32 @@ class NginxService {
     required void Function(String line) onOutput,
   }) async {
     final projectDir = p.join(baseDir, folderName);
+    final folder = await NewFolder.claim(projectDir);
+    try {
+      await _writeProject(
+        projectDir: projectDir,
+        folderName: folderName,
+        domain: domain,
+        onOutput: onOutput,
+      );
+    } catch (_) {
+      // Without this a retry would be refused.
+      try {
+        await folder.undo();
+      } catch (e) {
+        onOutput('[WARN] Could not remove $projectDir: $e');
+      }
+      rethrow;
+    }
+    return projectDir;
+  }
+
+  static Future<void> _writeProject({
+    required String projectDir,
+    required String folderName,
+    required String domain,
+    required void Function(String line) onOutput,
+  }) async {
     final confDir = p.join(projectDir, 'conf.d');
     final certsDir = p.join(projectDir, 'certs');
 
@@ -141,7 +167,7 @@ class NginxService {
     final mkcert = await PlatformService.mkcertPath;
     onOutput('');
     onOutput('[+] Installing mkcert local CA...');
-    final caResult = await CommandRunner.run(mkcert, ['-install']);
+    final caResult = await runCommand(mkcert, ['-install']);
     if (caResult.exitCode != 0) {
       onOutput('[WARN] mkcert CA install: ${caResult.stderr}');
     } else {
@@ -152,7 +178,7 @@ class NginxService {
     onOutput('');
     onOutput('[+] Generating SSL certificates with mkcert...');
     final certName = '$cleanDomain+4';
-    final mkcertResult = await CommandRunner.run(mkcert, [
+    final mkcertResult = await runCommand(mkcert, [
       '-cert-file',
       p.join(certsDir, '$certName.pem'),
       '-key-file',
@@ -195,8 +221,35 @@ class NginxService {
     onOutput('');
     onOutput('[+] Nginx project created at: $projectDir');
     onOutput('[+] Next: cd $folderName && docker compose up -d');
+  }
 
-    return projectDir;
+  /// The folder that holds [confDir] and the rest of the nginx project.
+  static String projectRoot(String confDir) =>
+      p.basename(confDir) == 'conf.d' ? p.dirname(confDir) : confDir;
+
+  /// Deletes the nginx project at [root], if it is still there. Returns false,
+  /// with nothing deleted, when [root] does not look like one.
+  static Future<bool> deleteProject(String root) async {
+    if (root.isEmpty) return false;
+    // With a trailing separator a link is followed when it is deleted.
+    final dir = Directory(p.normalize(root));
+    if (!await dir.exists()) return true;
+    if (!await File(p.join(dir.path, 'nginx.conf')).exists() ||
+        !await Directory(p.join(dir.path, 'conf.d')).exists()) {
+      return false;
+    }
+    // The two proofs go last, so a delete that failed halfway can be repeated.
+    if (!await FileSystemEntity.isLink(dir.path)) {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (!const {'nginx.conf', 'conf.d'}
+            .contains(p.basename(entity.path))) {
+          await entity.delete(recursive: true);
+        }
+      }
+      await Directory(p.join(dir.path, 'conf.d')).delete(recursive: true);
+    }
+    await dir.delete(recursive: true);
+    return true;
   }
 
   // ── Port check ──
@@ -468,8 +521,8 @@ class NginxService {
 
   // ── Setup ──
 
-  /// Test-only seam: the hosts edit needs admin rights and the reload needs a
-  /// real container.
+  /// Test-only seam: the hosts edit needs admin rights, the reload a real
+  /// container, and mkcert changes the trust store.
   @visibleForTesting
   static Future<CommandResult> Function(String executable, List<String> args)
       runCommand = CommandRunner.run;
