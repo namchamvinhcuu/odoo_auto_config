@@ -7,6 +7,7 @@ import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
+import 'package:odoo_auto_config/providers/odoo_servers_provider.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
@@ -507,6 +508,7 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
 
   Future<void> _remove(ProjectInfo project) async {
     final notifier = ref.read(odooProjectsProvider.notifier); // see _setupNginx
+    final servers = ref.read(runningServersProvider.notifier);
     bool deleteFiles = false;
 
     final confirmed = await AppDialog.show<bool>(
@@ -560,6 +562,8 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
     );
 
     if (confirmed == true) {
+      // Nothing in the app could stop it once the project is gone.
+      await servers.stop(project.path);
       if (deleteFiles) {
         try {
           final dir = Directory(project.path);

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/l10n/app_localizations.dart';
 import 'package:odoo_auto_config/providers/locale_provider.dart';
 import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
+import 'package:odoo_auto_config/providers/odoo_servers_provider.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 import 'package:odoo_auto_config/providers/profile_provider.dart';
 import 'package:odoo_auto_config/providers/settings_provider.dart';
@@ -14,6 +15,7 @@ import 'package:odoo_auto_config/providers/shortcut_provider.dart';
 import 'package:odoo_auto_config/providers/theme_provider.dart';
 import 'package:odoo_auto_config/providers/venv_provider.dart';
 import 'package:odoo_auto_config/screens/home_screen.dart';
+import 'package:odoo_auto_config/services/app_shutdown.dart';
 import 'package:odoo_auto_config/services/instance_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 // TODO: re-enable tray when ready
@@ -66,11 +68,10 @@ void main() async {
       await windowManager.show();
       await windowManager.focus();
     },
-    onQuitAll: () async {
-      await InstanceService.cleanup();
-      exit(0);
-    },
+    onQuitAll: AppShutdown.run,
   );
+  AppShutdown.stopServers =
+      container.read(runningServersProvider.notifier).stopAll;
 
   // Not awaited: it may wait for another instance's config lock, and that must
   // not delay the window.

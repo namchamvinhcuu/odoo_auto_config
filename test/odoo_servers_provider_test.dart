@@ -3,8 +3,8 @@
 //     để auto-mở browser khi server ready.
 //   - OdooServerState.copyWith / isActive: immutable snapshot của server.
 //
-// Không test RunningServersNotifier.launch/start/killTree (spawn process thật,
-// cross-platform → integration/manual). Chỉ cover pure logic ở đây.
+// Chỉ cover pure logic ở đây. launch/stop/stopAll với tiến trình thật nằm trong
+// odoo_servers_lifecycle_test.dart, killTree trong odoo_server_kill_tree_test.dart.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/providers/odoo_servers_provider.dart';

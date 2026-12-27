@@ -176,12 +176,21 @@ class OdooLaunchConfigService {
     if (confPath == null) return null;
     try {
       final content = await File(confPath).readAsString();
-      final m = RegExp(r'^\s*http_port\s*[=:]\s*(\d+)', multiLine: true)
-          .firstMatch(content);
-      if (m != null) return int.tryParse(m.group(1)!);
-    } catch (_) {}
-    return null;
+      // `xmlrpc_port` is the old name, still accepted by Odoo 17. The last line
+      // wins.
+      final m = RegExp(r'^[ \t]*(?:http|xmlrpc)_port[ \t]*[=:][ \t]*(\d+)',
+              multiLine: true, caseSensitive: false)
+          .allMatches(content)
+          .lastOrNull;
+      return m == null ? _odooDefaultHttpPort : int.tryParse(m.group(1)!);
+    } catch (e) {
+      debugPrint('[OdooLaunchConfigService] cannot read $confPath: $e');
+      return null;
+    }
   }
+
+  /// What Odoo uses when its conf names no port.
+  static const _odooDefaultHttpPort = 8069;
 
   static String _resolveWorkspace(String value, String projectPath) =>
       value.replaceAll(r'${workspaceFolder}', projectPath);

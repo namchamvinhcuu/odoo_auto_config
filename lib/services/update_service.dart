@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'package:odoo_auto_config/generated/version.dart';
+import 'package:odoo_auto_config/services/app_shutdown.dart';
 import 'package:odoo_auto_config/services/instance_service.dart';
 
 class UpdateInfo {
@@ -173,7 +174,8 @@ rm "\$0"
     // Quit all other instances before replacing binary
     await InstanceService.signalQuitAll();
     await Future.delayed(const Duration(seconds: 1));
-    exit(0);
+    await AppShutdown.run();
+    return true;
   }
 
   // ── macOS: unzip and replace .app ──
@@ -237,7 +239,8 @@ rm -f "\$0"
     // Quit all other instances before replacing binary
     await InstanceService.signalQuitAll();
     await Future.delayed(const Duration(seconds: 1));
-    exit(0);
+    await AppShutdown.run();
+    return true;
   }
 
   // ── Windows: update MSIX via PowerShell ──
@@ -299,7 +302,8 @@ Remove-Item -Path "$scriptPath" -Force -ErrorAction SilentlyContinue
     // Quit all other instances before replacing binary
     await InstanceService.signalQuitAll();
     await Future.delayed(const Duration(seconds: 1));
-    exit(0);
+    await AppShutdown.run();
+    return true;
   }
 
   // ── Windows: portable update (non-MSIX) — replace single .exe ──
@@ -347,7 +351,8 @@ Remove-Item -Path "$scriptPath" -Force -ErrorAction SilentlyContinue
     // Quit all other instances before replacing binary
     await InstanceService.signalQuitAll();
     await Future.delayed(const Duration(seconds: 1));
-    exit(0);
+    await AppShutdown.run();
+    return true;
   }
 
   // ── Helpers ──

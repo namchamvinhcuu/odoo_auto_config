@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +14,7 @@ import 'package:odoo_auto_config/providers/shortcut_provider.dart';
 import 'package:odoo_auto_config/providers/theme_provider.dart';
 import 'package:odoo_auto_config/providers/unreadable_config_provider.dart';
 import 'package:odoo_auto_config/providers/update_provider.dart';
+import 'package:odoo_auto_config/services/app_shutdown.dart';
 import 'package:odoo_auto_config/services/instance_service.dart';
 import 'package:odoo_auto_config/services/shortcut_service.dart';
 // TODO: re-enable tray when ready
@@ -49,6 +52,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   final List<int> _backHistory = [];
   final List<int> _forwardHistory = [];
   String? _projectLabel;
+  late final AppLifecycleListener _lifecycle;
 
   static const _tabLabels = [
     'Odoo Projects',
@@ -106,6 +110,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   void initState() {
     super.initState();
     _instance = this;
+    // Cmd+Q does not go through [onWindowClose].
+    _lifecycle = AppLifecycleListener(onExitRequested: () async {
+      // [AppShutdown] exits by itself. Without an immediate `cancel`, a second
+      // Cmd+Q would end the app in the middle of it.
+      unawaited(AppShutdown.run());
+      return AppExitResponse.cancel;
+    });
     windowManager.addListener(this);
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     _updateInstanceLabel();
@@ -190,6 +201,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     windowManager.removeListener(this);
+    _lifecycle.dispose();
     if (_instance == this) _instance = null;
     super.dispose();
   }
@@ -199,8 +211,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   void onWindowClose() async {
     // TODO: re-enable minimize to tray when ready
     // await TrayService.hideToTray();
-    await InstanceService.cleanup();
-    exit(0);
+    await AppShutdown.run();
   }
 
   static const _screens = <Widget>[

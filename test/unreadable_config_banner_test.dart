@@ -25,6 +25,7 @@ import 'package:odoo_auto_config/widgets/save_error_banner.dart';
 import 'package:odoo_auto_config/widgets/unreadable_config_banner.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/home_io.dart';
 import 'support/redirect_config_io.dart';
 
 class _FakeDockerStatusNotifier extends DockerStatusNotifier {
@@ -58,17 +59,6 @@ class _FailingProjectsNotifier extends OdooProjectsNotifier {
   @override
   Future<OdooProjectsState> build() async =>
       throw const FileSystemException('Permission denied');
-}
-
-/// Thêm file của `InstanceService`, thứ `HomeScreen` đọc khi mở.
-final class _HomeIO extends RedirectConfigIO {
-  _HomeIO(super.tempDir);
-
-  @override
-  File createFile(String path) => super.createFile(
-      p.dirname(path) == p.join(liveConfigDir, 'instances')
-          ? p.join(tempDir, p.basename(path))
-          : path);
 }
 
 void main() {
@@ -203,7 +193,7 @@ void main() {
 
   group('HomeScreen at 800x600', () {
     late File config;
-    late _HomeIO io;
+    late HomeIO io;
 
     setUp(() async {
       final created = await Directory.systemTemp
@@ -211,7 +201,7 @@ void main() {
       final temp = Directory(await created.resolveSymbolicLinks());
       addTearDown(() => temp.delete(recursive: true));
       config = File(p.join(temp.path, configFileName));
-      io = _HomeIO(temp.path)..checkRedirected();
+      io = HomeIO(temp.path)..checkRedirected();
       IOOverrides.global = io;
       addTearDown(() => IOOverrides.global = null);
     });

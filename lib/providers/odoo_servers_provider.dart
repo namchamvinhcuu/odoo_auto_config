@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/services/command_runner.dart';
+import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
 import 'package:odoo_auto_config/services/odoo_server_service.dart';
 
@@ -63,11 +65,17 @@ const _kDecoder = Utf8Decoder(allowMalformed: true);
 /// Manages running Odoo server processes keyed by project path.
 ///
 /// Owns the [Process] handles + stdout/stderr subscriptions (kept off the
-/// immutable state). State survives dialogs opening/closing; [ref.onDispose]
-/// kills everything when the app shuts down so no orphan Odoo processes leak.
+/// immutable state). State survives dialogs opening/closing. The app exits
+/// without disposing anything: `AppShutdown` calls [stopAll] so no orphan Odoo
+/// processes leak.
 class RunningServersNotifier extends Notifier<Map<String, OdooServerState>> {
   final Map<String, Process> _processes = {};
   final Map<String, List<StreamSubscription<String>>> _subs = {};
+
+  /// The last queued [launch]/[stop] of each path, and how many were asked for.
+  final Map<String, Future<void>> _queue = {};
+  final Map<String, int> _requests = {};
+  bool _closing = false;
 
   @override
   Map<String, OdooServerState> build() {
@@ -101,8 +109,26 @@ class RunningServersNotifier extends Notifier<Map<String, OdooServerState>> {
   /// stopped/error (on exit). Listeners (the log dialog) watch [state] to react
   /// — the browser is opened when the status transitions to [OdooServerStatus.ready],
   /// with no time limit, so a slow first boot (module loading) still opens it.
-  Future<void> launch(String path, OdooLaunchConfig config) async {
+  Future<void> launch(String path, OdooLaunchConfig config) =>
+      _enqueue(path, (isLatest) => _launch(path, config, isLatest));
+
+  /// Runs the actions of one path one after another: overlapping ones would
+  /// start two servers and keep track of only one. `isLatest` turns false when a
+  /// newer request for the path makes a launch pointless.
+  Future<void> _enqueue(String path,
+      Future<void> Function(bool Function() isLatest) action) {
+    final request = _requests[path] = (_requests[path] ?? 0) + 1;
+    final next = (_queue[path] ?? Future<void>.value())
+        .then((_) => action(() => _requests[path] == request));
+    _queue[path] = next.then((_) {}, onError: (_) {});
+    return next;
+  }
+
+  Future<void> _launch(String path, OdooLaunchConfig config,
+      bool Function() isLatest) async {
+    if (_closing || !isLatest()) return;
     // Restart semantics: stop any existing process first.
+    final restart = _processes.containsKey(path);
     await _teardown(path);
 
     if (!config.isRunnable) {
@@ -127,6 +153,18 @@ class RunningServersNotifier extends Notifier<Map<String, OdooServerState>> {
         ],
       ),
     );
+
+    final port = config.httpPort;
+    if (port != null && await _isPortBusy(port, wait: restart)) {
+      final owner = await _portOwner(port);
+      _appendLog(
+          path,
+          '[ERROR] Port $port is already in use by $owner. '
+          'Stop it or change the port, then start again.');
+      _setState(path, _stateFor(path).copyWith(status: OdooServerStatus.error));
+      return;
+    }
+    if (_closing || !isLatest()) return;
 
     try {
       final process = await OdooServerService.start(
@@ -166,14 +204,12 @@ class RunningServersNotifier extends Notifier<Map<String, OdooServerState>> {
             .listen(handle, onError: onErr, cancelOnError: false),
       ];
 
-      unawaited(process.exitCode.then((code) => _onExit(path, code)));
+      unawaited(process.exitCode.then((code) => _onExit(path, process, code)));
 
       // Robust readiness: poll the HTTP port until it accepts connections.
       // Independent of log verbosity — a high `log_level` (e.g. error) hides
       // the INFO "HTTP service running" line, so the log-scan alone can miss it.
-      if (config.httpPort != null) {
-        unawaited(_pollReady(path, config.httpPort!));
-      }
+      if (port != null) unawaited(_pollReady(path, process, port));
     } catch (e) {
       _appendLog(path, '[ERROR] $e');
       _setState(path, _stateFor(path).copyWith(status: OdooServerStatus.error));
@@ -182,14 +218,17 @@ class RunningServersNotifier extends Notifier<Map<String, OdooServerState>> {
 
   /// Poll [port] until it accepts a TCP connection, then mark the server ready.
   /// Stops as soon as the server leaves the `starting` state (log-scan won the
-  /// race, or it stopped/errored/exited).
-  Future<void> _pollReady(String path, int port) async {
-    while (_processes.containsKey(path) &&
-        _stateFor(path).status == OdooServerStatus.starting) {
+  /// race, or it stopped/errored/exited) or [process] was replaced by a restart.
+  Future<void> _pollReady(String path, Process process, int port) async {
+    bool isStarting() =>
+        identical(_processes[path], process) &&
+        _stateFor(path).status == OdooServerStatus.starting;
+
+    while (isStarting()) {
       await Future.delayed(const Duration(seconds: 1));
-      if (_stateFor(path).status != OdooServerStatus.starting) return;
+      if (!isStarting()) return;
       if (await _isPortListening(port)) {
-        if (_stateFor(path).status == OdooServerStatus.starting) {
+        if (isStarting()) {
           _appendLog(path, '[+] Server is up on port $port.');
           _setState(
               path, _stateFor(path).copyWith(status: OdooServerStatus.ready));
@@ -210,11 +249,41 @@ class RunningServersNotifier extends Notifier<Map<String, OdooServerState>> {
     }
   }
 
-  /// Stop the server for [path] (kills the process tree).
-  Future<void> stop(String path) async {
-    if (!_processes.containsKey(path)) return;
-    // Mark stopped *before* teardown so the exitCode handler ([_onExit]) sees
-    // the user-initiated stop and skips logging a spurious "exited" line.
+  /// Whether another program holds [port]. [wait]: our own server was just
+  /// stopped, give the system a moment to free its port.
+  static Future<bool> _isPortBusy(int port, {required bool wait}) async {
+    for (var tries = wait ? 5 : 1; tries > 0; tries--) {
+      if (!await _isPortListening(port)) return false;
+      if (tries > 1) await Future.delayed(const Duration(milliseconds: 200));
+    }
+    return true;
+  }
+
+  static Future<String> _portOwner(int port) async {
+    try {
+      final owner = await NginxService.checkPort(port)
+          .timeout(const Duration(seconds: 3));
+      if (owner.pid != null) {
+        return '${owner.process ?? 'another program'} (PID ${owner.pid})';
+      }
+    } catch (e) {
+      debugPrint('[RunningServersNotifier] owner of port $port: $e');
+    }
+    return 'another program';
+  }
+
+  /// Stop the server for [path] (kills the process tree). Also cancels a launch
+  /// that has not started its process yet.
+  Future<void> stop(String path) => _enqueue(path, (_) => _stop(path));
+
+  /// Stops every server and refuses new ones: the app is closing.
+  Future<void> stopAll() async {
+    _closing = true;
+    await Future.wait({..._processes.keys, ..._queue.keys}.map(stop));
+  }
+
+  Future<void> _stop(String path) async {
+    if (!_processes.containsKey(path) && !_stateFor(path).isActive) return;
     _setState(
       path,
       _stateFor(path).copyWith(
@@ -235,17 +304,16 @@ class RunningServersNotifier extends Notifier<Map<String, OdooServerState>> {
     _setState(path, _stateFor(path).copyWith(logs: const []));
   }
 
-  void _onExit(String path, int code) {
+  void _onExit(String path, Process process, int code) {
+    // Stopped by us, and maybe already replaced by a restart.
+    if (!identical(_processes[path], process)) return;
     _cancelSubs(path);
     _processes.remove(path);
-    final cur = _stateFor(path);
-    // Preserve an explicit "stopped" (user action) over "exited".
-    if (cur.status == OdooServerStatus.stopped) return;
     _appendLog(path, '');
     _appendLog(path, '[-] Odoo process exited (code $code).');
     _setState(
       path,
-      cur.copyWith(
+      _stateFor(path).copyWith(
         status:
             code == 0 ? OdooServerStatus.stopped : OdooServerStatus.error,
         pid: () => null,

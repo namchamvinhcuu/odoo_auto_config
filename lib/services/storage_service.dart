@@ -137,6 +137,13 @@ class StorageService {
     return completer.future;
   }
 
+  /// Completes when no save of this window is running or waiting.
+  static Future<void> pendingSaves() async {
+    while (_pendingSaves > 0) {
+      await _lock;
+    }
+  }
+
   /// Runs [fn] holding the cross-process lock. The lock is released before the
   /// result is returned: closing the file drops every lock this process holds
   /// on it, which would include the one of the next queued operation.
