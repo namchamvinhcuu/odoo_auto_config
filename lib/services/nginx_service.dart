@@ -7,8 +7,35 @@ import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'command_runner.dart';
 import 'new_folder.dart';
+import 'nginx_conf.dart';
 import 'platform_service.dart';
 import 'storage_service.dart';
+
+/// [warning] says what was not fully applied. [shared]: nothing was touched,
+/// because another entry uses the conf. [keptAs]: the new name of a conf that
+/// held more than the app writes itself.
+typedef NginxRemoval = ({
+  String domain,
+  String? warning,
+  bool shared,
+  String? keptAs
+});
+
+/// It is unclear which port to replace in [fileName], which was not changed.
+class NginxPortsUnclearException implements Exception {
+  final String fileName;
+  final Set<int> found;
+
+  /// The ports the project has now.
+  final String wanted;
+
+  const NginxPortsUnclearException(this.fileName, this.found,
+      {required this.wanted});
+
+  @override
+  String toString() => '$fileName: cannot tell which port to replace '
+      '(found: ${found.isEmpty ? 'none' : found.join(', ')})';
+}
 
 class NginxService {
   // ── Init project structure ──
@@ -424,58 +451,104 @@ class NginxService {
 
   /// Parse http and longpolling ports from an Odoo nginx conf file
   static Future<({int? httpPort, int? lpPort})> parseOdooPorts(
-      String confDir, String subdomain) async {
-    final file = File(p.join(confDir, getConfFileName(subdomain)));
-    if (!await file.exists()) return (httpPort: null, lpPort: null);
-    final content = await file.readAsString();
-
-    // proxy_pass http://host:PORT in location / block → httpPort
-    // proxy_pass http://host:PORT in location /longpolling/ block → lpPort
-    int? httpPort;
-    int? lpPort;
-
-    final blocks = RegExp(
-      r'location\s+(.*?)\s*\{(.*?)\}',
-      dotAll: true,
-    ).allMatches(content);
-
-    for (final block in blocks) {
-      final loc = block.group(1)?.trim() ?? '';
-      final body = block.group(2) ?? '';
-      final portMatch =
-          RegExp(r'proxy_pass\s+https?://[^:]+:(\d+)').firstMatch(body);
-      if (portMatch == null) continue;
-      final port = int.tryParse(portMatch.group(1)!);
-      if (port == null) continue;
-
-      if (loc == '/longpolling/' || loc == '/longpolling') {
-        lpPort = port;
-      } else if (loc == '/' && httpPort == null) {
-        httpPort = port;
-      }
-    }
-    return (httpPort: httpPort, lpPort: lpPort);
+      String confDir, String subdomain, String domainSuffix) async {
+    final file = await findConf(confDir, subdomain, domainSuffix);
+    if (file == null) return (httpPort: null, lpPort: null);
+    return NginxConf.odooPorts(await file.readAsString());
   }
 
   // ── Check status ──
 
-  static Future<bool> isNginxSetup(String confDir, String subdomain) async {
-    final file = File(p.join(confDir, getConfFileName(subdomain)));
-    return file.exists();
+  /// The conf of [subdomain], or null. The app itself writes `my-app` to
+  /// `my_app.conf`; a hand-written one may be named exactly after it. When both
+  /// exist, the one that serves the subdomain counts.
+  static Future<File?> findConf(
+      String confDir, String subdomain, String domainSuffix) async {
+    final found = <File>[];
+    for (final name in {getConfFileName(subdomain), '$subdomain.conf'}) {
+      if (p.basename(name) != name) continue;
+      final file = File(p.join(confDir, name));
+      if (await file.exists()) found.add(file);
+    }
+    if (found.length > 1 &&
+        !(await _served(found.first, domainSuffix)).contains(subdomain) &&
+        (await _served(found.last, domainSuffix)).contains(subdomain)) {
+      return found.last;
+    }
+    return found.firstOrNull;
   }
 
-  /// List all existing subdomain conf files in confDir
-  static Future<Set<String>> getExistingSubdomains(String confDir) async {
-    final dir = Directory(confDir);
-    if (!await dir.exists()) return {};
-    final result = <String>{};
-    await for (final entity in dir.list()) {
-      if (entity is File && entity.path.endsWith('.conf')) {
-        result.add(p.basenameWithoutExtension(entity.path));
+  /// The subdomains that [conf] serves; none when it cannot be read.
+  static Future<List<String>> _served(File conf, String domainSuffix) async {
+    try {
+      final content = await conf
+          .readAsString(encoding: const Utf8Codec(allowMalformed: true));
+      return NginxConf.subdomains(content, _ensureDot(domainSuffix));
+    } catch (e) {
+      debugPrint('[NginxService] cannot read ${conf.path}: $e');
+      return const [];
+    }
+  }
+
+  /// The subdomain that [conf] really serves for a link to [subdomain]: older
+  /// links hold the file name, `my_app` for `my-app.example.test`.
+  static Future<String> _realSubdomain(
+      File? conf, String subdomain, String domainSuffix) async {
+    if (conf == null) return subdomain;
+    final served = await _served(conf, domainSuffix);
+    return served.isEmpty || served.contains(subdomain)
+        ? subdomain
+        : served.first;
+  }
+
+  /// The domain under which a project linked to [subdomain] can be opened.
+  static Future<String> siteDomain(String subdomain) async {
+    final nginx = await loadSettings();
+    final suffix = _ensureDot((nginx['domainSuffix'] ?? '').toString());
+    final confDir = (nginx['confDir'] ?? '').toString();
+    try {
+      if (confDir.isNotEmpty) {
+        final conf = await findConf(confDir, subdomain, suffix);
+        return '${await _realSubdomain(conf, subdomain, suffix)}$suffix';
       }
+    } catch (e) {
+      // `exists` throws in a folder that cannot be entered.
+      debugPrint('[NginxService] cannot look for the conf of $subdomain: $e');
+    }
+    return '$subdomain$suffix';
+  }
+
+  static Stream<File> _confs(String confDir) async* {
+    final dir = Directory(confDir);
+    if (!await dir.exists()) return;
+    await for (final entity in dir.list()) {
+      if (entity is File && entity.path.endsWith('.conf')) yield entity;
+    }
+  }
+
+  /// The subdomain of every conf in [confDir]: the one it serves when that leads
+  /// back to the same file, else its file name.
+  static Future<Set<String>> getExistingSubdomains(
+      String confDir, String domainSuffix) async {
+    final result = <String>{};
+    await for (final conf in _confs(confDir)) {
+      var subdomain = p.basenameWithoutExtension(conf.path);
+      for (final served in await _served(conf, domainSuffix)) {
+        final found = await findConf(confDir, served, domainSuffix);
+        if (found != null && _sameFile(found, conf)) {
+          subdomain = served;
+          break;
+        }
+      }
+      result.add(subdomain);
     }
     return result;
   }
+
+  // macOS and Windows ignore case. Elsewhere two confs that differ only in case
+  // count as one, which at worst keeps a conf that could have been removed.
+  static bool _sameFile(File a, File b) =>
+      p.basename(a.path).toLowerCase() == p.basename(b.path).toLowerCase();
 
   /// Get all ports currently proxied by nginx (from both Odoo + Other projects)
   static Future<Map<int, String>> getUsedPorts() async {
@@ -485,11 +558,18 @@ class NginxService {
     final nginx = await loadSettings();
     final confDir = (nginx['confDir'] ?? '').toString();
     if (confDir.isEmpty) return usedPorts;
+    final suffix = (nginx['domainSuffix'] ?? '').toString();
+
+    Future<bool> served(Map<String, dynamic> entry) async {
+      final subdomain = _subdomainOf(entry);
+      return subdomain.isNotEmpty &&
+          await findConf(confDir, subdomain, suffix) != null;
+    }
 
     final projects = await StorageService.loadProjects();
     for (final p in projects) {
       final name = (p['name'] ?? '').toString();
-      if (await isNginxSetup(confDir, sanitizeSubdomain(name))) {
+      if (await served(p)) {
         final http = intOf(p['httpPort']) ?? 0;
         final lp = intOf(p['longpollingPort']) ?? 0;
         if (http > 0) usedPorts[http] = name;
@@ -501,13 +581,37 @@ class NginxService {
     final workspaces = await StorageService.loadWorkspaces();
     for (final w in workspaces) {
       final name = (w['name'] ?? '').toString();
-      if (await isNginxSetup(confDir, sanitizeSubdomain(name))) {
+      if (await served(w)) {
         final port = intOf(w['port']) ?? 0;
         if (port > 0) usedPorts[port] = name;
       }
     }
 
     return usedPorts;
+  }
+
+  static String _subdomainOf(Map<String, dynamic> entry) =>
+      (entry['nginxSubdomain'] ?? '').toString();
+
+  /// Whether more than one project or workspace is linked to the conf of
+  /// [subdomain]; the one being removed is still listed.
+  static Future<bool> _isShared(String confDir, String subdomain,
+      String domainSuffix, File? conf) async {
+    var users = 0;
+    for (final entry in [
+      ...await StorageService.loadProjects(),
+      ...await StorageService.loadWorkspaces(),
+    ]) {
+      final other = _subdomainOf(entry);
+      if (other.isEmpty) continue;
+      if (other == subdomain) {
+        users++;
+      } else if (conf != null) {
+        final otherConf = await findConf(confDir, other, domainSuffix);
+        if (otherConf != null && _sameFile(otherConf, conf)) users++;
+      }
+    }
+    return users > 1;
   }
 
   /// Sanitize project name to a valid subdomain
@@ -550,7 +654,7 @@ class NginxService {
       useHostNetwork: !Platform.isWindows,
     );
 
-    await _writeConf(confDir, getConfFileName(subdomain), content);
+    await _writeNewConf(confDir, subdomain, suffix, content);
     final hosts = await _editHosts(domain, add: true);
     final reload = await _reloadNginx(container);
 
@@ -576,17 +680,46 @@ class NginxService {
       useHostNetwork: !Platform.isWindows,
     );
 
-    await _writeConf(confDir, getConfFileName(subdomain), content);
+    await _writeNewConf(confDir, subdomain, suffix, content);
     final hosts = await _editHosts(domain, add: true);
     final reload = await _reloadNginx(container);
 
     return (domain: domain, warning: _failureWarning(domain, hosts, reload));
   }
 
-  // `proxy_pass http://host:PORT` and upstream `server host:PORT`, not commented.
-  static final _proxyPort = RegExp(
-      r'(?<=^[^#\n]*)((?:proxy_pass\s+https?://|\bserver\s+)(?:\[[^\]\s]+\]|[^\s:;/#\[]+):)(\d+)',
-      multiLine: true);
+  /// Like [updateGenericPort], for both ports of an Odoo conf. Writes a new conf
+  /// when there is none.
+  static Future<String?> updateOdooPorts({
+    required String subdomain,
+    required int httpPort,
+    required int longpollingPort,
+  }) async {
+    final nginx = await loadSettings();
+    _validateSettings(nginx);
+
+    final file = await findConf(nginx['confDir'] as String, subdomain,
+        nginx['domainSuffix'] as String);
+    if (file == null) {
+      final result = await setupOdoo(
+        subdomain: subdomain,
+        httpPort: httpPort,
+        longpollingPort: longpollingPort,
+      );
+      return result.warning;
+    }
+    final fileName = p.basename(file.path);
+    final content = await file.readAsString();
+    final updated = NginxConf.withOdooPorts(content,
+        httpPort: httpPort, longpollingPort: longpollingPort);
+    if (updated == null) {
+      throw NginxPortsUnclearException(fileName, NginxConf.ports(content),
+          wanted: 'HTTP $httpPort, longpolling $longpollingPort');
+    }
+    if (updated != content) await file.writeAsString(updated);
+
+    final reload = await _reloadNginx(nginx['containerName'] as String);
+    return _failureWarning(fileName, null, reload);
+  }
 
   /// Points an existing conf to [newPort] by editing only the port, because a
   /// linked conf may be hand-written. Returns a warning like [setupOdoo], and
@@ -599,23 +732,26 @@ class NginxService {
     final nginx = await loadSettings();
     _validateSettings(nginx);
 
-    final fileName = getConfFileName(subdomain);
-    final file = File(p.join(nginx['confDir'] as String, fileName));
+    final confDir = nginx['confDir'] as String;
+    final file = await findConf(
+            confDir, subdomain, nginx['domainSuffix'] as String) ??
+        File(p.join(confDir, getConfFileName(subdomain)));
+    final fileName = p.basename(file.path);
     final content = await file.readAsString();
-    final ports = {
-      for (final m in _proxyPort.allMatches(content)) int.parse(m[2]!)
-    };
+    final ports = NginxConf.ports(content);
+    // In a hand-written conf another port may belong to anything.
     final target = ports.contains(oldPort)
         ? oldPort
-        : ports.length == 1
+        : ports.length == 1 && NginxConf.isGenerated(content)
             ? ports.single
             : null;
-    if (target == null) {
-      throw Exception('$fileName: cannot tell which port to replace '
-          '(found: ${ports.isEmpty ? 'none' : ports.join(', ')})');
+    final updated = target == null
+        ? null
+        : NginxConf.replacePorts(content, {target: newPort});
+    if (updated == null) {
+      throw NginxPortsUnclearException(fileName, ports, wanted: '$newPort');
     }
-    await file.writeAsString(content.replaceAllMapped(_proxyPort,
-        (m) => int.parse(m[2]!) == target ? '${m[1]}$newPort' : m[0]!));
+    await file.writeAsString(updated);
 
     final reload = await _reloadNginx(nginx['containerName'] as String);
     return _failureWarning(fileName, null, reload);
@@ -623,31 +759,71 @@ class NginxService {
 
   // ── Remove ──
 
-  /// Returns a warning when the conf is removed but the hosts edit or the nginx
-  /// reload failed, null when everything succeeded.
-  static Future<String?> removeNginx(String subdomain) async {
+  /// Takes the site of [subdomain] down, unless another project or workspace
+  /// uses the same conf. Call it while the entry being removed is still listed.
+  static Future<NginxRemoval> removeNginx(String subdomain) async {
     final nginx = await loadSettings();
     _validateSettings(nginx);
 
     final confDir = nginx['confDir'] as String;
-    final suffix = nginx['domainSuffix'] as String;
+    final suffix = _ensureDot(nginx['domainSuffix'] as String);
     final container = nginx['containerName'] as String;
-    final domain = '$subdomain${_ensureDot(suffix)}';
 
-    await _removeConf(confDir, getConfFileName(subdomain));
-    final hosts = await _editHosts(domain, add: false);
+    final conf = await findConf(confDir, subdomain, suffix);
+    final real = await _realSubdomain(conf, subdomain, suffix);
+    final domain = '$real$suffix';
+    if (await _isShared(confDir, subdomain, suffix, conf)) {
+      debugPrint('[NginxService] $domain stays: another entry uses its conf');
+      return (domain: domain, warning: null, shared: true, keptAs: null);
+    }
+
+    // Before anything is changed: the folder may not be readable.
+    var servedElsewhere = false;
+    await for (final other in _confs(confDir)) {
+      if (conf != null && _sameFile(other, conf)) continue;
+      if ((await _served(other, suffix)).contains(real)) servedElsewhere = true;
+    }
+
+    String? keptAs;
+    if (conf != null) {
+      // A conf the app cannot read is not one it wrote.
+      final content = await conf
+          .readAsString(encoding: const Utf8Codec(allowMalformed: true));
+      if (NginxConf.isGenerated(content)) {
+        await conf.delete();
+      } else {
+        // nginx only includes `*.conf`.
+        final time = DateTime.now().toIso8601String().replaceAll(':', '-');
+        final kept = '${conf.path}.removed-$time';
+        await conf.rename(kept);
+        keptAs = p.basename(kept);
+        debugPrint('[NginxService] hand-edited conf kept as $kept');
+      }
+    }
+    final hosts =
+        servedElsewhere ? null : await _editHosts(domain, add: false);
     final reload = await _reloadNginx(container);
 
-    return _failureWarning(domain, hosts, reload);
+    return (
+      domain: domain,
+      warning: _failureWarning(domain, hosts, reload,
+          conf: conf == null
+              ? '${getConfFileName(subdomain)} not found in $confDir'
+              : null),
+      shared: false,
+      keptAs: keptAs,
+    );
   }
 
   // ── Private helpers ──
 
   static String? _failureWarning(
-      String domain, CommandResult? hosts, CommandResult reload) {
+      String domain, CommandResult? hosts, CommandResult reload,
+      {String? conf}) {
     String detail(CommandResult r) =>
         r.stderr.isNotEmpty ? r.stderr : 'exit code ${r.exitCode}';
     final failures = [
+      if (conf != null) 'conf: $conf',
       if (hosts != null && !hosts.isSuccess) 'hosts: ${detail(hosts)}',
       if (!reload.isSuccess) 'nginx reload: ${detail(reload)}',
     ];
@@ -670,17 +846,16 @@ class NginxService {
     }
   }
 
-  static Future<void> _writeConf(
-      String confDir, String fileName, String content) async {
-    final file = File(p.join(confDir, fileName));
-    await file.writeAsString(content);
-  }
-
-  static Future<void> _removeConf(String confDir, String fileName) async {
-    final file = File(p.join(confDir, fileName));
-    if (await file.exists()) {
-      await file.delete();
+  /// Refuses a conf that is there by now: the list the user chose from may be
+  /// minutes old.
+  static Future<void> _writeNewConf(String confDir, String subdomain,
+      String domainSuffix, String content) async {
+    final existing = await findConf(confDir, subdomain, domainSuffix);
+    if (existing != null) {
+      throw Exception('${existing.path} already exists');
     }
+    await File(p.join(confDir, getConfFileName(subdomain)))
+        .writeAsString(content);
   }
 
   static Future<CommandResult> _reloadNginx(String containerName) async {

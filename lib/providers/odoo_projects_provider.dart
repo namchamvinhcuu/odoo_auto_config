@@ -77,11 +77,11 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
         project.httpPort, project.longpollingPort, project.path);
   }
 
-  /// The project is removed even when its nginx cleanup fails: [warning] when
-  /// the cleanup was only partly applied, [error] when it did not happen.
-  Future<({String? warning, String? error})> deleteProject(
+  /// The project is removed even when its nginx cleanup fails: [nginx] says how
+  /// the cleanup went, [error] why it did not happen.
+  Future<({NginxRemoval? nginx, String? error})> deleteProject(
       ProjectInfo project) async {
-    String? warning;
+    NginxRemoval? nginx;
     String? error;
     // Another window may have set or removed nginx since [project] was loaded.
     // An unreadable config loads as an empty list, which says nothing.
@@ -94,7 +94,7 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
             .firstOrNull;
     if (saved != null && saved.hasNginx) {
       try {
-        warning = await NginxService.removeNginx(saved.nginxSubdomain!);
+        nginx = await NginxService.removeNginx(saved.nginxSubdomain!);
       } catch (e) {
         debugPrint('[OdooProjectsProvider] nginx cleanup failed for ${project.path}: $e');
         error = e.toString();
@@ -102,7 +102,7 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
     }
     await StorageService.removeProject(project.path);
     await reload();
-    return (warning: warning, error: error);
+    return (nginx: nginx, error: error);
   }
 
   /// Saves only what differs between [old] and [updated], in one write: [old] may

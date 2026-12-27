@@ -175,7 +175,7 @@ void main() {
           .deleteWorkspace(WorkspaceInfo.fromJson(repo), deleteFiles: true));
       await pumpEventQueue();
 
-      expect(result.warning, isNull);
+      expect(result.nginx, isNull);
       expect(result.error, fails ? contains(path) : isNull);
       expect(Directory(path).existsSync(), fails);
       expect(listed(), ['/w/b']);

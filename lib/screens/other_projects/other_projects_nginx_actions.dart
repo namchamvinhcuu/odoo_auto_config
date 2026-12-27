@@ -7,6 +7,7 @@ import 'package:odoo_auto_config/models/workspace_info.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
+import 'package:odoo_auto_config/widgets/nginx_removal_message.dart';
 import 'package:odoo_auto_config/widgets/nginx_setup_dialog.dart';
 import 'package:odoo_auto_config/widgets/save_problem.dart';
 import 'package:odoo_auto_config/screens/home_screen.dart';
@@ -24,6 +25,11 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
       );
       if (warning != null && mounted) {
         message = context.l10n.nginxNotFullyApplied(warning);
+      }
+    } on NginxPortsUnclearException catch (e) {
+      debugPrint('[OtherProjectsScreen] $e');
+      if (mounted) {
+        message = context.l10n.nginxPortsUnclear(e.fileName, e.wanted);
       }
     } catch (e) {
       debugPrint('[OtherProjectsScreen] nginx port update failed for $subdomain: $e');
@@ -75,7 +81,8 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
     }
 
     final confDir = (nginx['confDir'] ?? '').toString();
-    final existingSubs = await NginxService.getExistingSubdomains(confDir);
+    final existingSubs =
+        await NginxService.getExistingSubdomains(confDir, suffix);
     final usedPorts = await NginxService.getUsedPorts();
 
     if (!mounted) return;
@@ -206,25 +213,13 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
         return;
       }
       final sub = entry.nginxSubdomain ?? ws.nginxSubdomain ?? subdomain;
-      final warning =
+      final removal =
           entry.hasNginx ? await NginxService.removeNginx(sub) : null;
       // Clear subdomain from workspace. Nothing to report when the workspace is
       // gone by now: its nginx is removed either way.
       await notifier.updateWorkspace(
           entry, entry.copyWith(nginxSubdomain: () => null));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          warning != null
-              ? SnackBar(
-                  content: Text(context.l10n.nginxNotFullyApplied(warning)),
-                  backgroundColor: Colors.red,
-                )
-              : SnackBar(
-                  content:
-                      Text(context.l10n.nginxRemoveSuccess('$sub$dotSuffix')),
-                ),
-        );
-      }
+      if (mounted) context.showNginxRemoval('$sub$dotSuffix', removal);
     } catch (e) {
       debugPrint('[OtherProjectsScreen] nginx removal failed for ${ws.path}: $e');
       if (mounted) {

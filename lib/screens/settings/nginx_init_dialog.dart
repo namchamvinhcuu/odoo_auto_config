@@ -69,7 +69,11 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
   bool get _isValid =>
       _baseDir.isNotEmpty &&
       _folderNameController.text.trim().isNotEmpty &&
-      _domainController.text.trim().isNotEmpty;
+      _domain.isNotEmpty;
+
+  /// Without the leading dot that the suffix field has.
+  String get _domain =>
+      _domainController.text.trim().replaceFirst(RegExp(r'^\.+'), '');
 
   Future<void> _create() async {
     if (!_isValid) return;
@@ -78,6 +82,7 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
           _logLines.add('[ERROR] ${context.l10n.folderNameInvalid}'));
       return;
     }
+    final domain = _domain;
     setState(() {
       _creating = true;
       _logLines.clear();
@@ -88,7 +93,7 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
       final projectDir = await NginxService.initProject(
         baseDir: _baseDir,
         folderName: _folderNameController.text.trim(),
-        domain: _domainController.text.trim(),
+        domain: domain,
         onOutput: (line) {
           if (mounted) setState(() => _logLines.add(line));
         },
@@ -101,7 +106,7 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
         });
         context.setDialogRunning(false);
         final confDir = p.join(projectDir, 'conf.d');
-        widget.onCreated(confDir, _domainController.text.trim());
+        widget.onCreated(confDir, domain);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(context.l10n.nginxInitSuccess(projectDir))),
         );

@@ -8,6 +8,7 @@ import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:odoo_auto_config/widgets/clone_repository_dialog.dart';
+import 'package:odoo_auto_config/widgets/nginx_removal_message.dart';
 import 'package:odoo_auto_config/widgets/save_problem.dart';
 import 'import_workspace_dialog.dart';
 import 'other_project_grid_view.dart';
@@ -249,16 +250,17 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen>
       ),
     );
     if (confirmed == true) {
-      final (:warning, :error) = await notifier.deleteWorkspace(workspace);
-      if ((warning ?? error) != null && mounted) {
+      final (:nginx, :error) = await notifier.deleteWorkspace(workspace);
+      if (!mounted) return;
+      if (error != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(error != null
-                ? context.l10n.nginxFailed(error)
-                : context.l10n.nginxNotFullyApplied(warning!)),
+            content: Text(context.l10n.nginxFailed(error)),
             backgroundColor: Colors.red,
           ),
         );
+      } else if (nginx?.warning != null || nginx?.keptAs != null) {
+        context.showNginxRemoval(nginx!.domain, nginx);
       }
     }
   }

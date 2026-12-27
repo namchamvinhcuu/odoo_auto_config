@@ -64,10 +64,8 @@ class _OdooServerLogDialogState extends ConsumerState<OdooServerLogDialog> {
 
   Future<void> _openBrowser() async {
     if (!widget.hasNginx) return;
-    final nginx = await NginxService.loadSettings();
-    final suffix = (nginx['domainSuffix'] ?? '').toString();
-    final dotSuffix = suffix.startsWith('.') ? suffix : '.$suffix';
-    final url = 'https://${widget.nginxSubdomain}$dotSuffix';
+    final url =
+        'https://${await NginxService.siteDomain(widget.nginxSubdomain!)}';
     try {
       if (Platform.isMacOS) {
         await Process.run('open', [url], runInShell: true);

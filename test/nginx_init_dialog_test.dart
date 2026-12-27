@@ -25,6 +25,9 @@ void main() {
   late String temp;
   late String root;
   late bool certFails;
+
+  /// Các tên mà mkcert được yêu cầu ký; null = chưa gọi.
+  late List<String>? certNames;
   late List<(String, String)> created;
 
   setUp(() async {
@@ -36,10 +39,17 @@ void main() {
     created = [];
     final original = NginxService.runCommand;
     addTearDown(() => NginxService.runCommand = original);
-    NginxService.runCommand = (_, args) async =>
-        certFails && args.contains('-cert-file')
-            ? const CommandResult(exitCode: 1, stdout: '', stderr: 'no CA')
-            : const CommandResult(exitCode: 0, stdout: '', stderr: '');
+    certNames = null;
+    NginxService.runCommand = (_, args) async {
+      if (args.contains('-cert-file')) {
+        // Các tên đứng sau `-cert-file <file> -key-file <file>`.
+        certNames = args.skip(4).toList();
+        if (certFails) {
+          return const CommandResult(exitCode: 1, stdout: '', stderr: 'no CA');
+        }
+      }
+      return const CommandResult(exitCode: 0, stdout: '', stderr: '');
+    };
   });
 
   Future<void> tap(WidgetTester tester, Finder finder) async {
@@ -50,7 +60,8 @@ void main() {
 
   final button = find.widgetWithText(FilledButton, l10n.nginxInitCreate);
 
-  Future<void> create(WidgetTester tester, {String name = 'nginx'}) async {
+  Future<void> create(WidgetTester tester,
+      {String name = 'nginx', String domain = 'x.test'}) async {
     FilePicker.platform = FakeFolderPicker(temp);
     tester.view.physicalSize = const Size(1400, 1400);
     tester.view.devicePixelRatio = 1;
@@ -76,7 +87,7 @@ void main() {
     await tap(tester, find.byIcon(Icons.folder_open));
     await tester.enterText(find.widgetWithText(TextField, 'nginx'), name);
     await tester.enterText(
-        find.widgetWithText(TextField, l10n.nginxInitDomain), 'x.test');
+        find.widgetWithText(TextField, l10n.nginxInitDomain), domain);
     await tester.pump();
     await tap(tester, button);
   }
@@ -135,4 +146,29 @@ void main() {
     expect(created, [(p.join(root, 'conf.d'), 'x.test')]);
     expect(snapshot(root), contains('nginx.conf'));
   });
+
+  // Ô suffix ở Settings có dấu chấm đầu, nên người dùng cũng gõ nó ở đây.
+  for (final typed in ['.example.test', '..example.test', ' .example.test ']) {
+    testWidgets('the domain "$typed" is used without its leading dots',
+        (tester) async {
+      await tester.runAsync(() async {
+        await create(tester, domain: typed);
+        await log(tester, l10n.nginxInitSuccess(root));
+      });
+
+      expect(created, [(p.join(root, 'conf.d'), 'example.test')]);
+      expect(certNames?.take(2), ['example.test', '*.example.test']);
+    });
+  }
+
+  for (final typed in ['.', ' .. ']) {
+    testWidgets('the domain "$typed" cannot be submitted', (tester) async {
+      await tester.runAsync(() => create(tester, domain: typed));
+
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      expect(certNames, isNull);
+      expect(created, isEmpty);
+      expect(snapshot(temp), isEmpty);
+    });
+  }
 }

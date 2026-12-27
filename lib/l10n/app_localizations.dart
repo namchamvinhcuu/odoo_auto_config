@@ -2038,6 +2038,24 @@ abstract class AppLocalizations {
   /// **'Nginx config changed but not fully applied: {error}'**
   String nginxNotFullyApplied(String error);
 
+  /// No description provided for @nginxStillUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlinked. {domain} keeps running because another project uses the same Nginx config.'**
+  String nginxStillUsed(String domain);
+
+  /// No description provided for @nginxConfKept.
+  ///
+  /// In en, this message translates to:
+  /// **'The config was not exactly what the app writes, so it was kept as {file} in the same folder.'**
+  String nginxConfKept(String file);
+
+  /// No description provided for @nginxPortsUnclear.
+  ///
+  /// In en, this message translates to:
+  /// **'The project has the new port, but it is unclear which one to replace in {file}, so that file was not changed. Edit it yourself and reload Nginx. New port: {ports}.'**
+  String nginxPortsUnclear(String file, String ports);
+
   /// No description provided for @nginxNotConfigured.
   ///
   /// In en, this message translates to:

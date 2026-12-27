@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/models/command_result.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
+import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'package:path/path.dart' as p;
 
 const _ok = CommandResult(exitCode: 0, stdout: '', stderr: '');
@@ -110,10 +111,13 @@ void main() {
     'setupGeneric': () =>
         setup(() => NginxService.setupGeneric(subdomain: 'demo', port: 3000)),
     'removeNginx': () async {
-      await conf.writeAsString('# conf cũ\n');
-      final warning = await isolated(() => NginxService.removeNginx('demo'));
+      // Đúng nội dung app tự ghi, nên conf bị xóa hẳn.
+      await conf.writeAsString(
+          NginxTemplates.genericConf(domain: domain, port: 3000));
+      final removal = await isolated(() => NginxService.removeNginx('demo'));
       expect(await conf.exists(), isFalse);
-      return warning;
+      expect((removal.shared, removal.keptAs), (false, null));
+      return removal.warning;
     },
   };
 

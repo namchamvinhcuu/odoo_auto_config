@@ -339,7 +339,8 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
     }
 
     final confDir = (nginx['confDir'] ?? '').toString();
-    final existingSubs = await NginxService.getExistingSubdomains(confDir);
+    final existingSubs =
+        await NginxService.getExistingSubdomains(confDir, suffix);
     final usedPorts = await NginxService.getUsedPorts();
 
     if (!mounted) return;
@@ -360,7 +361,8 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
       if (result.isLink) {
         // Link existing conf — just update the subdomain, no new conf created
         final dotSuffix = suffix.startsWith('.') ? suffix : '.$suffix';
-        final ports = await NginxService.parseOdooPorts(confDir, result.subdomain);
+        final ports = await NginxService.parseOdooPorts(
+            confDir, result.subdomain, suffix);
         var updated = proj.copyWith(nginxSubdomain: () => result.subdomain);
         if (ports.httpPort != null && ports.lpPort != null) {
           updated = updated.copyWith(

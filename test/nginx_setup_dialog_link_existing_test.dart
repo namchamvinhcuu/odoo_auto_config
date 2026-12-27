@@ -115,4 +115,34 @@ void main() {
     expect(find.text('Link existing Nginx'), findsNothing);
     expect(find.byType(ListView), findsNothing);
   });
+
+  // `my_app.conf` có trong danh sách dưới tên `my-app` hoặc `my_app`; mọi
+  // subdomain được ghi vào đúng file đó thì phải bị từ chối, kẻo ghi đè.
+  for (final (existing, typed, conflict) in [
+    ('my-app', 'my-app', true),
+    ('my-app', 'my--app', true),
+    ('my_app', 'my-app', true),
+    ('my_app', 'my--app', true),
+    ('my_app', 'my-app2', false),
+    ('my_app', 'myapp', false),
+  ]) {
+    testWidgets(
+        'đã có $existing, gõ $typed → ${conflict ? 'báo trùng' : 'tạo được'}',
+        (tester) async {
+      await tester.pumpWidget(wrap(existingSubdomains: {existing}));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, typed);
+      await tester.pumpAndSettle();
+
+      expect(find.text('This subdomain is already in use'),
+          conflict ? findsOneWidget : findsNothing);
+      await tester.tap(find.descendant(
+          of: find.byType(NginxSetupDialog),
+          matching: find.byType(FilledButton)));
+      await tester.pumpAndSettle();
+      expect(resultCaptured, !conflict);
+      expect(capturedResult?.subdomain, conflict ? isNull : typed);
+    });
+  }
 }

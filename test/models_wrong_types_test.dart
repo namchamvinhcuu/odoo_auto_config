@@ -203,11 +203,21 @@ void main() {
         'nginx': {'confDir': temp.path},
       },
       'projects': [
-        {'name': 'one', 'httpPort': '8069', 'longpollingPort': 'x'},
-        {'name': 'two', 'httpPort': true, 'longpollingPort': '8172'},
+        {
+          'name': 'one',
+          'httpPort': '8069',
+          'longpollingPort': 'x',
+          'nginxSubdomain': 'one',
+        },
+        {
+          'name': 'two',
+          'httpPort': true,
+          'longpollingPort': '8172',
+          'nginxSubdomain': 'two',
+        },
       ],
       'workspaces': [
-        {'name': 'web', 'port': '3000'},
+        {'name': 'web', 'port': '3000', 'nginxSubdomain': 'web'},
       ],
     }));
 

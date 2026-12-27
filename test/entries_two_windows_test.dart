@@ -25,6 +25,7 @@ import 'package:odoo_auto_config/providers/profile_provider.dart';
 import 'package:odoo_auto_config/providers/venv_provider.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
+import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/mapped_config_io.dart';
@@ -52,7 +53,7 @@ typedef _Section = ({
   _Action Function(String newPath) move,
   _Action Function(String? subdomain) setNginx,
   _Action add,
-  Future<({String? warning, String? error})> Function(_Window, String path)
+  Future<({NginxRemoval? nginx, String? error})> Function(_Window, String path)
       delete,
 });
 
@@ -258,7 +259,9 @@ void main() {
     config = File(p.join(temp.path, configFileName));
     final confDir = Directory(p.join(temp.path, 'conf.d'))..createSync();
     for (final name in ['first', 'second']) {
-      File(p.join(confDir.path, '$name.conf')).writeAsStringSync('# $name\n');
+      // Đúng nội dung app tự ghi, nên gỡ thì conf bị xóa hẳn.
+      File(p.join(confDir.path, '$name.conf')).writeAsStringSync(
+          NginxTemplates.genericConf(domain: '$name.x.test', port: 3000));
     }
     File(p.join(temp.path, 'hosts')).writeAsStringSync('127.0.0.1 localhost\n');
     settings = {
@@ -447,7 +450,7 @@ void main() {
         expect(confFiles(), {'first.conf', 'second.conf'});
         expect(commands, isEmpty);
         await expectSaved(section.key, entries);
-        expect(result, (warning: null, error: null));
+        expect(result, (nginx: null, error: null));
       });
 
       // Cửa sổ cũ chưa biết `fresh` đã có trong danh sách.
@@ -497,7 +500,15 @@ void main() {
           expect(commands, hasLength(1));
           expect(commands.single, containsAllInOrder(['nginx-test', 'reload']));
           await expectSavedAndShown([plainEntry]);
-          expect(result, (warning: null, error: null));
+          expect(result, (
+            nginx: (
+              domain: 'second.x.test',
+              warning: null,
+              shared: false,
+              keptAs: null,
+            ),
+            error: null,
+          ));
         });
 
         test('leaves nginx alone when the other window unlinked it', () async {
@@ -508,7 +519,7 @@ void main() {
           expect(confFiles(), {'first.conf', 'second.conf'});
           expect(commands, isEmpty);
           await expectSavedAndShown([plainEntry]);
-          expect(result, (warning: null, error: null));
+          expect(result, (nginx: null, error: null));
         });
 
         test('leaves nginx alone when the other window removed the entry',
@@ -520,7 +531,7 @@ void main() {
           expect(confFiles(), {'first.conf', 'second.conf'});
           expect(commands, isEmpty);
           await expectSavedAndShown([plainEntry]);
-          expect(result, (warning: null, error: null));
+          expect(result, (nginx: null, error: null));
         });
 
         // Config hỏng đọc ra danh sách trống; đó không phải là "đã gỡ nginx".
@@ -531,7 +542,7 @@ void main() {
           final result = await isolated(() => section.delete(stale, demo));
 
           expect(confFiles(), {'first.conf', 'second.conf'});
-          expect(result.warning, isNull);
+          expect(result.nginx, isNull);
           expect(result.error, contains('Nginx settings not configured'));
         });
 
@@ -544,7 +555,7 @@ void main() {
           final result = await isolated(() => section.delete(stale, demo));
 
           expect(confFiles(), {'first.conf', 'second.conf'});
-          expect(result, (warning: null, error: null));
+          expect(result, (nginx: null, error: null));
         });
       });
     });

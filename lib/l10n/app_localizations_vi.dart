@@ -1100,6 +1100,21 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String nginxStillUsed(String domain) {
+    return 'Đã bỏ liên kết. $domain vẫn chạy vì project khác đang dùng chung cấu hình Nginx này.';
+  }
+
+  @override
+  String nginxConfKept(String file) {
+    return 'File cấu hình không giống hẳn bản app tạo ra, nên được giữ lại với tên $file trong cùng thư mục.';
+  }
+
+  @override
+  String nginxPortsUnclear(String file, String ports) {
+    return 'Project đã dùng port mới, nhưng không rõ phải thay port nào trong $file nên file này chưa được sửa. Hãy tự sửa file rồi reload Nginx. Port mới: $ports.';
+  }
+
+  @override
   String get nginxNotConfigured => 'Cấu hình Nginx trong Cài đặt trước';
 
   @override

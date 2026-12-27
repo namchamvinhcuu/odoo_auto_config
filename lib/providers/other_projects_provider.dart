@@ -262,12 +262,12 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
     return result;
   }
 
-  /// The workspace is removed even when its nginx cleanup fails: [warning] when
-  /// the cleanup was only partly applied, [error] when it did not happen.
-  Future<({String? warning, String? error})> deleteWorkspace(
+  /// The workspace is removed even when its nginx cleanup fails: [nginx] says how
+  /// the cleanup went, [error] why it did not happen.
+  Future<({NginxRemoval? nginx, String? error})> deleteWorkspace(
       WorkspaceInfo workspace,
       {bool deleteFiles = false}) async {
-    String? warning;
+    NginxRemoval? nginx;
     String? error;
     // Another window may have set or removed nginx since [workspace] was loaded.
     // An unreadable config loads as an empty list, which says nothing.
@@ -280,7 +280,7 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
             .firstOrNull;
     if (saved != null && saved.hasNginx) {
       try {
-        warning = await NginxService.removeNginx(saved.nginxSubdomain!);
+        nginx = await NginxService.removeNginx(saved.nginxSubdomain!);
       } catch (e) {
         debugPrint('[OtherProjectsProvider] nginx cleanup failed for ${workspace.path}: $e');
         error = e.toString();
@@ -297,7 +297,7 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
     }
     await StorageService.removeWorkspace(workspace.path);
     await reloadList();
-    return (warning: warning, error: error);
+    return (nginx: nginx, error: error);
   }
 
   Future<PatchResult> toggleFavourite(WorkspaceInfo workspace) =>

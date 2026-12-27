@@ -327,7 +327,7 @@ class _ProjectInfoDialogState extends State<ProjectInfoDialog> {
         const SizedBox(height: AppSpacing.sm),
         if (proj.hasNginx) ...[
           _infoRow(Icons.dns, 'Domain',
-              'https://${proj.nginxSubdomain}${widget.domainSuffix}',
+              'https://${widget.domain ?? '${proj.nginxSubdomain}${widget.domainSuffix}'}',
               valueColor: Colors.green),
           const SizedBox(height: AppSpacing.sm),
           FilledButton.tonalIcon(

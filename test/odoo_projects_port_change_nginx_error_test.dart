@@ -145,6 +145,11 @@ base class _BlockingIO extends IOOverrides {
       return _FakeFile(content: _readConf, onWrite: _writeConf);
     }
     if (p.isWithin(_projectPath, path)) return _FakeFile();
+    // Mở dialog thông tin thì app tìm conf này để biết domain thật. Settings
+    // không hợp lệ thì không được ghi vào nó (onWrite null).
+    if (path == '/fixture/conf.d/demo.conf' && domainSuffix.isEmpty) {
+      return _FakeFile();
+    }
     if (domainSuffix.isNotEmpty) {
       if (path == '/fixture/conf.d/demo.conf') {
         return _FakeFile(onWrite: (contents) async {

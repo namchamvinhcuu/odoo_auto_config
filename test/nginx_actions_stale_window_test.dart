@@ -27,6 +27,7 @@ import 'package:odoo_auto_config/screens/odoo_projects/project_info_dialog.dart'
 import 'package:odoo_auto_config/screens/other_projects/other_projects_screen.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
+import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'package:odoo_auto_config/widgets/nginx_setup_dialog.dart';
 import 'package:path/path.dart' as p;
 
@@ -73,8 +74,11 @@ void main() {
     firstConf = File(p.join(temp.path, 'conf.d', 'first.conf'));
     Directory(p.join(temp.path, 'conf.d')).createSync();
     for (final name in ['first', 'second']) {
-      File(p.join(temp.path, 'conf.d', '$name.conf'))
-          .writeAsStringSync('proxy_pass http://127.0.0.1:3000; # $name\n');
+      // Đúng nội dung app tự ghi, nên gỡ thì conf bị xóa hẳn. Port 3000 là port
+      // của workspace; đổi port project thì app đọc port cũ từ chính conf.
+      File(p.join(temp.path, 'conf.d', '$name.conf')).writeAsStringSync(
+          NginxTemplates.odooConf(
+              domain: '$name.x.test', httpPort: 3000, longpollingPort: 8072));
     }
     File(p.join(temp.path, 'hosts')).writeAsStringSync('127.0.0.1 localhost\n');
 
@@ -549,8 +553,8 @@ void main() {
     expect(odooConf.readAsStringSync(), odooPorts(8100, 9072));
     expect(
         confFiles()['first'],
-        allOf(contains(':8100;'), contains(':9072;'), isNot(contains(':8069')),
-            isNot(contains(':8072'))));
+        NginxTemplates.odooConf(
+            domain: 'first.x.test', httpPort: 8100, longpollingPort: 9072));
   });
 
   // Config hỏng đọc ra danh sách trống; đó không phải là "cửa sổ khác đã xóa".

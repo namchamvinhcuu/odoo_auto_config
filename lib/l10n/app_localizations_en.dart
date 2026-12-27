@@ -1110,6 +1110,21 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String nginxStillUsed(String domain) {
+    return 'Unlinked. $domain keeps running because another project uses the same Nginx config.';
+  }
+
+  @override
+  String nginxConfKept(String file) {
+    return 'The config was not exactly what the app writes, so it was kept as $file in the same folder.';
+  }
+
+  @override
+  String nginxPortsUnclear(String file, String ports) {
+    return 'The project has the new port, but it is unclear which one to replace in $file, so that file was not changed. Edit it yourself and reload Nginx. New port: $ports.';
+  }
+
+  @override
   String get nginxNotConfigured => 'Configure Nginx in Settings first';
 
   @override

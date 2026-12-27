@@ -29,6 +29,7 @@ import 'package:odoo_auto_config/screens/odoo_projects/project_info_dialog.dart'
 import 'package:odoo_auto_config/screens/other_projects/other_projects_screen.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
+import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'package:path/path.dart' as p;
 
 const _projectPath = '/fixture/demo';
@@ -40,13 +41,15 @@ const _configFiles = ['odoo_auto_config.json', 'odoo_auto_config.json.tmp'];
 final _launchPath = p.join(_projectPath, '.vscode', 'launch.json');
 
 class _FakeFile extends Fake implements File {
-  _FakeFile(this.path, this.files, {this.neverAnswers = false, this.deleteError});
+  _FakeFile(this.path, this.files,
+      {this.neverAnswers = false, this.deleteError, this.existsError});
 
   @override
   final String path;
   final Map<String, String> files;
   final bool neverAnswers;
   final Object? deleteError;
+  final Object? existsError;
 
   @override
   Directory get parent => _FakeDirectory(p.dirname(path), files);
@@ -56,9 +59,11 @@ class _FakeFile extends Fake implements File {
       _FakeLock();
 
   @override
-  Future<bool> exists() => neverAnswers
-      ? Completer<bool>().future
-      : Future.value(files.containsKey(path));
+  Future<bool> exists() async {
+    if (neverAnswers) await Completer<void>().future;
+    if (existsError case final error?) throw error;
+    return files.containsKey(path);
+  }
 
   @override
   bool existsSync() => files.containsKey(path);
@@ -158,6 +163,9 @@ base class _MemoryIO extends IOOverrides {
   /// Khác null = xóa nginx conf thì ném lỗi này.
   Object? nginxDeleteError;
 
+  /// Khác null = hỏi nginx conf có tồn tại không thì ném lỗi này.
+  Object? nginxExistsError;
+
   @override
   File createFile(String path) {
     final name = p.basename(path);
@@ -168,7 +176,8 @@ base class _MemoryIO extends IOOverrides {
       return _FakeFile(path, files, neverAnswers: !answerLaunch);
     }
     if (path == _nginxConf) {
-      return _FakeFile(path, files, deleteError: nginxDeleteError);
+      return _FakeFile(path, files,
+          deleteError: nginxDeleteError, existsError: nginxExistsError);
     }
     if (name == 'docker' || p.isWithin('/fixture', path)) {
       return _FakeFile(path, files);
@@ -276,8 +285,6 @@ void main() {
               'name': p.basename(path),
               'path': path,
               'type': 'react',
-              // Xóa thì dọn nginx theo subdomain trong file.
-              if (path == _projectPath) 'nginxSubdomain': 'demo',
             },
         ],
       'settings': {
@@ -350,15 +357,30 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Project đã có nginx thì conf và dòng hosts của nó cũng đang có.
-  void arrangeNginx(String? subdomain) {
+  /// Lưu liên kết nginx của mục ở [path] trong [section] của file config: gỡ và
+  /// xóa đều đọc file để biết ai đang dùng conf nào.
+  void linkInConfig(String section, String path, String subdomain) {
+    final config =
+        jsonDecode(io.files['odoo_auto_config.json']!) as Map<String, dynamic>;
+    ((config[section] as List).singleWhere((e) => (e as Map)['path'] == path)
+        as Map)['nginxSubdomain'] = subdomain;
+    io.files['odoo_auto_config.json'] = jsonEncode(config);
+  }
+
+  /// Project đã có nginx thì conf (đúng như app tự ghi), dòng hosts và liên kết
+  /// của nó cũng đang có.
+  void arrangeNginx(String section, String? subdomain) {
     if (subdomain == null) return;
-    io.files[_nginxConf] = '# conf cũ\n';
+    linkInConfig(section, _projectPath, subdomain);
+    io.files[_nginxConf] = section == 'projects'
+        ? NginxTemplates.odooConf(
+            domain: 'demo.x.test', httpPort: 8069, longpollingPort: 8072)
+        : NginxTemplates.genericConf(domain: 'demo.x.test', port: 3000);
     io.files['hosts'] = '${io.files['hosts']}$_hostsLine';
   }
 
   Future<void> showOdoo(WidgetTester tester, {String? nginxSubdomain}) {
-    arrangeNginx(nginxSubdomain);
+    arrangeNginx('projects', nginxSubdomain);
     return pumpScreen(tester, const OdooProjectsScreen(), projects: [
       ProjectInfo(
         name: 'demo',
@@ -373,7 +395,7 @@ void main() {
   }
 
   Future<void> showOther(WidgetTester tester, {String? nginxSubdomain}) {
-    arrangeNginx(nginxSubdomain);
+    arrangeNginx('workspaces', nginxSubdomain);
     return pumpScreen(tester, const OtherProjectsScreen(), workspaces: [
       WorkspaceInfo(
         name: 'demo',
@@ -623,7 +645,104 @@ void main() {
           expectSnackBar(tester, fails ? warning : 'Nginx removed: demo.x.test',
               red: fails);
         });
+
+        testWidgets(
+            'gỡ conf có phần viết tay${fails ? ', reload lỗi' : ''} → đổi tên '
+            'conf, báo tên mới', (tester) async {
+          if (fails) reloadResult = reloadFailed;
+          await open(tester, nginxSubdomain: 'demo');
+          final conf = '${io.files[_nginxConf]}# của tôi\n';
+          io.files[_nginxConf] = conf;
+          await confirm(tester, 'Remove Nginx');
+
+          expect(io.files, isNot(contains(_nginxConf)));
+          final kept = io.files.keys
+              .singleWhere((path) => path.startsWith('$_nginxConf.removed-'));
+          expect(io.files[kept], conf);
+          expect(savedSubdomains(), [null]);
+          expectSnackBar(
+              tester,
+              '${fails ? warning : 'Nginx removed: demo.x.test'}\n'
+              'The config was not exactly what the app writes, so it was kept '
+              'as ${p.basename(kept)} in the same folder.',
+              red: fails);
+        });
       }
+
+      for (final other in ['projects', 'workspaces']) {
+        testWidgets('gỡ khi một mục trong $other dùng chung conf → chỉ bỏ liên '
+            'kết, báo là site vẫn chạy', (tester) async {
+          linkInConfig(other, '/fixture/keep', 'demo');
+          await open(tester, nginxSubdomain: 'demo');
+          final conf = io.files[_nginxConf];
+          final hosts = io.files['hosts'];
+          await confirm(tester, 'Remove Nginx');
+
+          expect(io.files[_nginxConf], conf);
+          expect(io.files['hosts'], hosts);
+          expect(commands, isEmpty);
+          expect(savedSubdomains(), [null]);
+          expectSnackBar(
+              tester,
+              'Unlinked. demo.x.test keeps running because another project uses '
+              'the same Nginx config.',
+              red: false);
+        });
+
+        testWidgets('xóa khỏi danh sách khi một mục trong $other dùng chung conf '
+            '→ conf và site giữ nguyên, không báo gì', (tester) async {
+          linkInConfig(other, '/fixture/keep', 'demo');
+          await show(tester, nginxSubdomain: 'demo');
+          final conf = io.files[_nginxConf];
+          final hosts = io.files['hosts'];
+          await deleteItem(tester);
+
+          expect(storedPaths(storageKey), ['/fixture/keep']);
+          expect(io.files[_nginxConf], conf);
+          expect(io.files['hosts'], hosts);
+          expect(commands, isEmpty);
+          expect(find.byType(SnackBar), findsNothing);
+        });
+      }
+
+      for (final fails in [false, true]) {
+        testWidgets(
+            'xóa khỏi danh sách, conf có phần viết tay${fails ? ', reload lỗi' : ''} '
+            '→ báo tên file được giữ lại', (tester) async {
+          if (fails) reloadResult = reloadFailed;
+          await show(tester, nginxSubdomain: 'demo');
+          final conf = '${io.files[_nginxConf]}# của tôi\n';
+          io.files[_nginxConf] = conf;
+          await deleteItem(tester);
+
+          expect(storedPaths(storageKey), ['/fixture/keep']);
+          expect(io.files, isNot(contains(_nginxConf)));
+          final kept = io.files.keys
+              .singleWhere((path) => path.startsWith('$_nginxConf.removed-'));
+          expect(io.files[kept], conf);
+          expectSnackBar(
+              tester,
+              '${fails ? warning : 'Nginx removed: demo.x.test'}\n'
+              'The config was not exactly what the app writes, so it was kept '
+              'as ${p.basename(kept)} in the same folder.',
+              red: fails);
+        });
+      }
+
+      testWidgets('setup: conf xuất hiện khi dialog đang mở → không ghi đè, '
+          'không lưu', (tester) async {
+        await open(tester);
+        io.files[_nginxConf] = '# của tôi\n';
+        await confirm(tester, 'Setup Nginx');
+
+        expect(io.files[_nginxConf], '# của tôi\n');
+        expect(io.files['hosts'], '127.0.0.1\tlocalhost\n');
+        expect(commands, isEmpty);
+        expect(savedSubdomains(), isEmpty);
+        expectSnackBar(
+            tester, 'Nginx error: Exception: $_nginxConf already exists',
+            red: true);
+      });
     });
   }
 
@@ -703,8 +822,9 @@ void main() {
       expect(commands, isEmpty);
       expectSnackBar(
           tester,
-          'Nginx error: Exception: demo.conf: cannot tell which port to replace '
-          '(found: 4000, 5000)',
+          'The project has the new port, but it is unclear which one to replace '
+          'in demo.conf, so that file was not changed. Edit it yourself and '
+          'reload Nginx. New port: 3111.',
           red: true);
     });
 
@@ -733,9 +853,11 @@ void main() {
   });
 
   /// Mở dialog thông tin, đổi port 8069/8072 → 8169/8172 rồi lưu; dialog vẫn mở.
-  Future<void> savePorts(WidgetTester tester, {String? nginxSubdomain}) async {
+  Future<void> savePorts(WidgetTester tester,
+      {String? nginxSubdomain, String? conf}) async {
     io.files[_odooConf] = 'http_port = 8069\nlongpolling_port = 8072\n';
     await showOdoo(tester, nginxSubdomain: nginxSubdomain);
+    if (conf != null) io.files[_nginxConf] = conf;
     await tester.tap(find.byIcon(Icons.info_outline));
     await tester.pumpAndSettle();
     io.answerLaunch = true;
@@ -745,6 +867,79 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, '8069'), '8169');
     await tester.enterText(find.widgetWithText(TextField, '8072'), '8172');
     await confirm(tester, 'Save');
+  }
+
+  // Regression test cho bug: đổi port project ghi đè conf bằng bản app tự tạo.
+  testWidgets('lưu port khi conf là bản tự viết → chỉ port đổi',
+      (tester) async {
+    String conf(int http, int lp) => '# của tôi: 8069\n'
+        'location / { proxy_pass http://127.0.0.1:$http; }\n'
+        'location /longpolling/ { proxy_pass http://127.0.0.1:$lp; }\n'
+        'location /static { root /srv; }\n';
+    await savePorts(tester, nginxSubdomain: 'demo', conf: conf(8069, 8072));
+
+    expect(io.files[_nginxConf], conf(8169, 8172));
+    expect(commands, ['reload']);
+    expect(odooUpdates.map((u) => (u.httpPort, u.longpollingPort)),
+        [(8169, 8172)]);
+  });
+
+  testWidgets('lưu port khi không rõ phải thay port nào → vẫn lưu, báo đỏ, giữ '
+      'conf', (tester) async {
+    const conf = 'upstream odoo { server a:8069; server b:8079; }\n'
+        'location / { proxy_pass http://odoo; }\n';
+    await savePorts(tester, nginxSubdomain: 'demo', conf: conf);
+
+    expect(io.files[_nginxConf], conf);
+    expect(commands, isEmpty);
+    expect(io.files[_odooConf], 'http_port = 8169\nlongpolling_port = 8172\n');
+    expect(odooUpdates.map((u) => (u.httpPort, u.longpollingPort)),
+        [(8169, 8172)]);
+    expectSnackBar(
+        tester,
+        'The project has the new port, but it is unclear which one to replace '
+        'in demo.conf, so that file was not changed. Edit it yourself and '
+        'reload Nginx. New port: HTTP 8169, longpolling 8172.',
+        red: true);
+  });
+
+  // Liên kết cũ giữ tên file, `my_demo`; site chạy ở `my-demo`.
+  for (final (name, subdomain, arrange, domain) in <(
+    String,
+    String,
+    void Function(),
+    String
+  )>[
+    (
+      'liên kết cũ my_demo → domain thật',
+      'my_demo',
+      () => io.files[p.join(_confDir, 'my_demo.conf')] =
+          NginxTemplates.genericConf(domain: 'my-demo.x.test', port: 8069),
+      'my-demo.x.test',
+    ),
+    ('không có conf → tên đã liên kết', 'gone', () {}, 'gone.x.test'),
+    (
+      'không vào được thư mục conf → tên đã liên kết',
+      'demo',
+      () => io.nginxExistsError = const FileSystemException('bị từ chối'),
+      'demo.x.test',
+    ),
+  ]) {
+    testWidgets('dialog thông tin, $name', (tester) async {
+      await showOdoo(tester, nginxSubdomain: subdomain);
+      arrange();
+      await tester.tap(find.byIcon(Icons.info_outline));
+      await tester.pumpAndSettle();
+
+      // Ở đầu dialog và ở dòng Domain.
+      expect(
+          find.descendant(
+              of: find.byType(ProjectInfoDialog),
+              matching: find.text('https://$domain')),
+          findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+      expect(io.blocked, isEmpty);
+    });
   }
 
   testWidgets('lưu port rồi Remove Nginx trong cùng dialog → giữ port mới',

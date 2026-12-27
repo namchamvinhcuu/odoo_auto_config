@@ -1086,6 +1086,21 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String nginxStillUsed(String domain) {
+    return '연결이 해제되었습니다. 다른 프로젝트가 같은 Nginx 구성을 사용하므로 $domain은(는) 계속 실행됩니다.';
+  }
+
+  @override
+  String nginxConfKept(String file) {
+    return '구성 파일이 앱이 만든 내용과 완전히 같지 않아 같은 폴더에 $file(으)로 보관했습니다.';
+  }
+
+  @override
+  String nginxPortsUnclear(String file, String ports) {
+    return '프로젝트에는 새 포트가 적용되었지만 $file에서 어떤 포트를 바꿔야 할지 알 수 없어 파일을 수정하지 않았습니다. 직접 수정한 후 Nginx를 다시 로드하세요. 새 포트: $ports.';
+  }
+
+  @override
   String get nginxNotConfigured => '설정에서 Nginx를 먼저 구성하세요';
 
   @override
