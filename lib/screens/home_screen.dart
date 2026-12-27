@@ -9,12 +9,14 @@ import 'package:odoo_auto_config/generated/version.dart';
 import 'package:odoo_auto_config/providers/docker_status_provider.dart';
 import 'package:odoo_auto_config/providers/shortcut_provider.dart';
 import 'package:odoo_auto_config/providers/theme_provider.dart';
+import 'package:odoo_auto_config/providers/unreadable_config_provider.dart';
 import 'package:odoo_auto_config/providers/update_provider.dart';
 import 'package:odoo_auto_config/services/instance_service.dart';
 import 'package:odoo_auto_config/services/shortcut_service.dart';
 // TODO: re-enable tray when ready
 // import 'package:odoo_auto_config/services/tray_service.dart';
 import 'package:odoo_auto_config/services/update_service.dart';
+import 'package:odoo_auto_config/widgets/unreadable_config_banner.dart';
 import 'other_projects/other_projects_screen.dart';
 import 'environment_screen.dart';
 import 'odoo_projects/odoo_projects_screen.dart';
@@ -262,6 +264,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   Widget build(BuildContext context) {
     final dockerStatus = ref.watch(dockerStatusProvider);
     final updateState = ref.watch(updateProvider);
+    // Its banner is shown alone: the menu does not fit under several banners in
+    // the smallest window.
+    final configUnreadable = ref.watch(unreadableConfigProvider) != null;
     final newWindowShortcut =
         ref.watch(shortcutProvider).shortcuts[ShortcutActions.newWindow];
     final newWindowTooltip = newWindowShortcut == null
@@ -286,7 +291,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
       child: Scaffold(
       body: Column(
         children: [
-          if (updateState.hasUpdate)
+          const UnreadableConfigBanner(),
+          if (updateState.hasUpdate && !configUnreadable)
             MaterialBanner(
               content: Text(
                 context.l10n.updateAvailable(
@@ -315,7 +321,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
                 ),
               ],
             ),
-          if (dockerBanner != null)
+          if (dockerBanner != null && !configUnreadable)
             MaterialBanner(
               content: Text(dockerBanner),
               leading: Icon(Icons.sailing,

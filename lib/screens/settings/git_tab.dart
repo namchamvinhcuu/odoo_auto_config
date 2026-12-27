@@ -38,14 +38,21 @@ class GitTab extends ConsumerWidget {
                 ),
               ),
               FilledButton.icon(
-                onPressed: () => _addGitAccount(context, notifier),
+                onPressed: s.gitLoaded && !s.gitUnreadable
+                    ? () => _addGitAccount(context, notifier)
+                    : null,
                 icon: const Icon(Icons.add),
                 label: const Text('Add Account'),
               ),
             ],
           ),
           const SizedBox(height: AppSpacing.lg),
-          if (s.gitAccounts.isEmpty)
+          if (s.gitUnreadable)
+            Text(
+              context.l10n.gitAccountsUnreadable,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            )
+          else if (s.gitAccounts.isEmpty)
             Center(
               child: Padding(
                 padding: const EdgeInsets.all(AppSpacing.xxl),

@@ -84,6 +84,16 @@ class AppLocalizationsVi extends AppLocalizations {
   String get dismiss => 'Bỏ qua';
 
   @override
+  String configUnreadableInPlace(String path) {
+    return 'App không đọc được file cấu hình nên chưa hiện dự án và cài đặt của bạn. Dữ liệu vẫn còn trong $path. Hãy sửa file đó (JSON hợp lệ, UTF-8, đúng cấu trúc gốc), app sẽ tự tải lại. Nếu bạn thay đổi gì trong app trước khi sửa, file sẽ được đổi tên thành bản .corrupt.';
+  }
+
+  @override
+  String configUnreadableMovedAside(String path, String name) {
+    return 'App không đọc được file cấu hình nên đã tạo file mới. Dữ liệu cũ nằm trong $path. Để khôi phục: mở thư mục, sửa file đó (JSON hợp lệ, UTF-8, đúng cấu trúc gốc), đóng hết cửa sổ app, xóa file $name mới, rồi đổi tên file đã sửa thành $name. Những thay đổi từ lúc đó sẽ mất. File cũ chứa token và mật khẩu, hãy xóa nếu không cần nữa.';
+  }
+
+  @override
   String get userManual => 'Hướng dẫn sử dụng';
 
   @override
@@ -2004,6 +2014,10 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get noGitAccountsConfigured =>
       'Chưa cấu hình tài khoản Git. Thêm tại Settings > Git.';
+
+  @override
+  String get gitAccountsUnreadable =>
+      'App không đọc được mục \"gitAccounts\" trong file cấu hình odoo_auto_config.json. Tài khoản của bạn vẫn còn trong file đó. Hãy sửa mục này trong file; trước khi sửa xong, bạn chưa thể thay đổi tài khoản ở đây.';
 
   @override
   String get demoData => 'Demo data';

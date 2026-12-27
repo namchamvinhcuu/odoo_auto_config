@@ -44,12 +44,7 @@ void main() async {
 
   // Pre-load preferences before runApp
   final container = ProviderContainer();
-  await Future.wait([
-    container.read(themeProvider.notifier).load(),
-    container.read(localeProvider.notifier).load(),
-    container.read(shortcutProvider.notifier).load(),
-    container.read(odooProjectsProvider.future),
-  ]);
+  await loadPreferences(container);
 
   // Set window size from loaded preferences
   final windowSize = container.read(themeProvider).windowSize;
@@ -99,6 +94,29 @@ void main() async {
       child: const OdooAutoConfigApp(),
     ),
   );
+}
+
+/// Never throws: a bad value in the config (a port written as text) must not
+/// keep the window from opening. A preference that fails to load keeps its
+/// default; the projects screen shows its own error.
+@visibleForTesting
+Future<void> loadPreferences(ProviderContainer container) async {
+  Future<void> attempt(String name, Future<Object?> Function() load) async {
+    try {
+      await load();
+    } catch (e, s) {
+      stderr.writeln('Cannot load $name from the config: $e');
+      stderr.writeln('$s');
+    }
+  }
+
+  await Future.wait([
+    attempt('theme', container.read(themeProvider.notifier).load),
+    attempt('locale', container.read(localeProvider.notifier).load),
+    attempt('shortcuts', container.read(shortcutProvider.notifier).load),
+    attempt(
+        'Odoo projects', () => container.read(odooProjectsProvider.future)),
+  ]);
 }
 
 class OdooAutoConfigApp extends ConsumerWidget {

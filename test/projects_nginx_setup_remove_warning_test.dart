@@ -13,6 +13,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -73,6 +74,9 @@ class _FakeFile extends Fake implements File {
 
   @override
   Future<String> readAsString({Encoding encoding = utf8}) async => files[path]!;
+
+  @override
+  Future<Uint8List> readAsBytes() async => utf8.encode(await readAsString());
 
   @override
   Future<File> writeAsString(String contents,

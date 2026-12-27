@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/models/python_info.dart';
 import 'package:odoo_auto_config/screens/home_screen.dart';
@@ -30,6 +31,10 @@ class SettingsState {
   final String? defaultGitAccount;
   final bool gitLoaded;
 
+  /// The config holds git accounts the app cannot read. They must not be
+  /// changed: a save writes the whole list and would drop them.
+  final bool gitUnreadable;
+
   const SettingsState({
     this.pythonResults,
     this.pythonLoading = false,
@@ -46,6 +51,7 @@ class SettingsState {
     this.gitAccounts = const [],
     this.defaultGitAccount,
     this.gitLoaded = false,
+    this.gitUnreadable = false,
   });
 
   SettingsState copyWith({
@@ -64,6 +70,7 @@ class SettingsState {
     List<Map<String, dynamic>>? gitAccounts,
     String? Function()? defaultGitAccount,
     bool? gitLoaded,
+    bool? gitUnreadable,
   }) {
     return SettingsState(
       pythonResults: pythonResults ?? this.pythonResults,
@@ -83,6 +90,7 @@ class SettingsState {
           ? defaultGitAccount()
           : this.defaultGitAccount,
       gitLoaded: gitLoaded ?? this.gitLoaded,
+      gitUnreadable: gitUnreadable ?? this.gitUnreadable,
     );
   }
 }
@@ -178,7 +186,18 @@ class SettingsNotifier extends Notifier<SettingsState> {
   /// Force reload git accounts from disk (used by cross-instance sync).
   Future<void> reloadGitAccounts() async {
     final settings = await StorageService.loadSettings();
-    final accounts = (settings['gitAccounts'] as List?)
+    final saved = settings['gitAccounts'];
+    if (!_areGitAccounts(saved)) {
+      debugPrint('[SettingsProvider] "gitAccounts" is not a list of accounts');
+      state = state.copyWith(
+        gitAccounts: [],
+        defaultGitAccount: () => null,
+        gitLoaded: true,
+        gitUnreadable: true,
+      );
+      return;
+    }
+    final accounts = (saved as List?)
             ?.map((e) => Map<String, dynamic>.from(e as Map))
             .toList() ??
         [];
@@ -187,19 +206,33 @@ class SettingsNotifier extends Notifier<SettingsState> {
       gitAccounts: accounts,
       defaultGitAccount: () => defaultName.isEmpty ? null : defaultName,
       gitLoaded: true,
+      gitUnreadable: false,
     );
   }
+
+  static bool _areGitAccounts(Object? saved) =>
+      saved == null || saved is List && saved.every((e) => e is Map);
 
   Future<void> _saveGitAccounts() async {
     final accounts = state.gitAccounts;
     final defaultAccount = state.defaultGitAccount ?? '';
-    await StorageService.updateSettings((settings) {
-      settings['gitAccounts'] = accounts;
-      settings['defaultGitAccount'] = defaultAccount;
-    });
+    try {
+      await StorageService.updateSettings((settings) {
+        // Checked on the file itself: it may have been edited since the load.
+        if (!_areGitAccounts(settings['gitAccounts'])) {
+          throw const FormatException('"gitAccounts" is not a list of accounts');
+        }
+        settings['gitAccounts'] = accounts;
+        settings['defaultGitAccount'] = defaultAccount;
+      });
+    } on FormatException {
+      await reloadGitAccounts(); // nothing was saved: show the error instead
+    }
   }
 
   void addGitAccount(Map<String, dynamic> account) {
+    // The tab disables the button, but its dialog may already be open.
+    if (state.gitUnreadable) return;
     final accounts = [...state.gitAccounts, account];
     state = state.copyWith(
       gitAccounts: accounts,
@@ -211,6 +244,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   void editGitAccount(int index, Map<String, dynamic> account) {
+    if (state.gitUnreadable) return;
     final oldName = state.gitAccounts[index]['name'];
     final accounts = [...state.gitAccounts];
     accounts[index] = account;

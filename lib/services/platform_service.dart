@@ -607,6 +607,22 @@ if (\$result -eq [System.Windows.Forms.DialogResult]::OK) {
     }
   }
 
+  /// Opens the folder [path] in Finder, Explorer or the Linux file manager.
+  /// Returns false when that failed; the caller shows the error.
+  static Future<bool> openInFileManager(String path) async {
+    try {
+      if (isWindows) {
+        // Explorer exits with 1 even when the folder opens.
+        await Process.run('explorer', [path]);
+        return true;
+      }
+      final result = await Process.run(isMacOS ? 'open' : 'xdg-open', [path]);
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Open a terminal window at [path], cross-platform.
   ///
   /// - macOS: ưu tiên iTerm2 (`open -a iTerm`) vì hỗ trợ Shift+Enter,

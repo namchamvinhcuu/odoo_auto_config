@@ -244,6 +244,18 @@ abstract class AppLocalizations {
   /// **'Dismiss'**
   String get dismiss;
 
+  /// No description provided for @configUnreadableInPlace.
+  ///
+  /// In en, this message translates to:
+  /// **'The app cannot read its config file, so your projects and settings are not shown. Your data is still in {path}. Fix that file (valid JSON, UTF-8, original structure) and the app loads it again by itself. If you change anything in the app first, the file is renamed to a .corrupt copy.'**
+  String configUnreadableInPlace(String path);
+
+  /// No description provided for @configUnreadableMovedAside.
+  ///
+  /// In en, this message translates to:
+  /// **'The app could not read its config file and started a new one. Your old data is in {path}. To get it back: open the folder, fix that file (valid JSON, UTF-8, original structure), close every app window, delete the new {name}, then rename the fixed file to {name}. Changes made since then are lost. The old file contains tokens and passwords, so delete it if you do not need it.'**
+  String configUnreadableMovedAside(String path, String name);
+
   /// No description provided for @userManual.
   ///
   /// In en, this message translates to:
@@ -3591,6 +3603,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No Git accounts configured. Add in Settings > Git.'**
   String get noGitAccountsConfigured;
+
+  /// No description provided for @gitAccountsUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'The app cannot read \"gitAccounts\" in its config file odoo_auto_config.json. Your accounts are still in that file. Correct it there; until then accounts cannot be changed here.'**
+  String get gitAccountsUnreadable;
 
   /// No description provided for @demoData.
   ///

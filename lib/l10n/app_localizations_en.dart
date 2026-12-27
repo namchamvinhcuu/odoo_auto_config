@@ -84,6 +84,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get dismiss => 'Dismiss';
 
   @override
+  String configUnreadableInPlace(String path) {
+    return 'The app cannot read its config file, so your projects and settings are not shown. Your data is still in $path. Fix that file (valid JSON, UTF-8, original structure) and the app loads it again by itself. If you change anything in the app first, the file is renamed to a .corrupt copy.';
+  }
+
+  @override
+  String configUnreadableMovedAside(String path, String name) {
+    return 'The app could not read its config file and started a new one. Your old data is in $path. To get it back: open the folder, fix that file (valid JSON, UTF-8, original structure), close every app window, delete the new $name, then rename the fixed file to $name. Changes made since then are lost. The old file contains tokens and passwords, so delete it if you do not need it.';
+  }
+
+  @override
   String get userManual => 'User Manual';
 
   @override
@@ -2027,6 +2037,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get noGitAccountsConfigured =>
       'No Git accounts configured. Add in Settings > Git.';
+
+  @override
+  String get gitAccountsUnreadable =>
+      'The app cannot read \"gitAccounts\" in its config file odoo_auto_config.json. Your accounts are still in that file. Correct it there; until then accounts cannot be changed here.';
 
   @override
   String get demoData => 'Demo data';
