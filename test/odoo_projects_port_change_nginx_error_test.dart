@@ -30,6 +30,7 @@ import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/screens/odoo_projects/odoo_projects_screen.dart';
 import 'package:odoo_auto_config/screens/odoo_projects/project_info_dialog.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
+import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:path/path.dart' as p;
 
 const _projectPath = '/fixture/demo';
@@ -162,19 +163,23 @@ base class _BlockingIO extends IOOverrides {
 }
 
 class _FakeNotifier extends OdooProjectsNotifier {
-  _FakeNotifier(this.project, this.onUpdate);
+  _FakeNotifier(this.project, this.onUpdate, this.result);
 
   final ProjectInfo project;
   final FutureOr<void> Function(ProjectInfo updated) onUpdate;
+  final PatchResult Function() result;
 
   @override
   Future<OdooProjectsState> build() async =>
       OdooProjectsState(projects: [project], gridView: false);
 
   @override
-  Future<void> updateProject(ProjectInfo old, ProjectInfo updated) async {
+  Future<PatchResult> updateProject(
+      ProjectInfo old, ProjectInfo updated) async {
     await onUpdate(updated);
+    if (result() != PatchResult.patched) return result();
     state = AsyncData(OdooProjectsState(projects: [updated], gridView: false));
+    return PatchResult.patched;
   }
 }
 
@@ -188,8 +193,12 @@ void main() {
   late Future<CommandResult> Function() runReload;
   late List<List<String>> commands;
 
+  /// Kết quả của các lần lưu project.
+  late PatchResult saveResult;
+
   setUp(() {
     io = _BlockingIO();
+    saveResult = PatchResult.patched;
     updates = [];
     showScreen = ValueNotifier(true);
     commands = [];
@@ -260,7 +269,7 @@ void main() {
           odooProjectsProvider.overrideWith(() => _FakeNotifier(proj, (u) {
                 updates.add(u);
                 return onUpdate?.call();
-              })),
+              }, () => saveResult)),
         ],
         child: MaterialApp(
           locale: locale,
@@ -871,6 +880,55 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    // Cửa sổ khác đã xóa project, hoặc thư mục mới đã có trong danh sách.
+    for (final (result, message) in [
+      (
+        PatchResult.missing,
+        'This item is no longer in the list, so the change was not saved. '
+            'Another window may have removed it.',
+      ),
+      (
+        PatchResult.conflict,
+        'This folder is already in the list, so nothing was changed.',
+      ),
+    ]) {
+      testWidgets('không lưu được vì ${result.name} → báo đỏ, không đụng '
+          'odoo.conf và nginx, không báo "Saved"', (tester) async {
+        // Lần lưu đầu không đổi gì, chỉ để mở dialog.
+        await savePort(tester, project(nginxSubdomain: 'demo'),
+            httpPort: '8069', afterSave: () async {
+          await drainMessages(tester);
+          saveResult = result;
+          final uncaught = <Object>[];
+          await editAndSave(tester, '8169', '8172', press: (button) async {
+            final onPressed = tester.widget<FilledButton>(button).onPressed!;
+            runZonedGuarded(onPressed, (e, _) => uncaught.add(e));
+          });
+          expect(uncaught.map((e) => '$e'), [message]);
+          expect(await drainMessages(tester), [message]);
+        });
+
+        expect(io.conf, conf);
+        expect(io.nginxConf, isNull);
+        expect(commands, isEmpty);
+      });
+    }
+
+    testWidgets('chọn DB cho project mà cửa sổ khác đã xóa → báo đỏ',
+        (tester) async {
+      await savePort(tester, project(), httpPort: '8069', afterSave: () async {
+        await drainMessages(tester);
+        saveResult = PatchResult.missing;
+        // Gọi thẳng callback: đường qua UI phải hỏi Postgres thật.
+        tester
+            .widget<ProjectInfoDialog>(find.byType(ProjectInfoDialog))
+            .onDbChanged('demo_db');
+        await tester.pumpAndSettle();
+        expect(await drainMessages(tester),
+            [startsWith('This item is no longer in the list')]);
+      });
+    });
 
     testWidgets('lưu project lỗi một lần → báo đỏ, lưu lại thì áp dụng đủ',
         (tester) async {

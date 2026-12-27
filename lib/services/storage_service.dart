@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:path/path.dart' as p;
 
 /// [path] is the config itself, or the copy a save made of it ([movedAside]).
@@ -171,6 +172,10 @@ class StorageService {
   static final ValueNotifier<UnreadableConfig?> unreadableConfig =
       ValueNotifier(null);
 
+  /// The config is there but cannot be read, so every load gives an empty list.
+  static bool get isConfigUnreadable =>
+      unreadableConfig.value?.movedAside == false;
+
   /// Copies moved aside that the user has not dismissed yet, newest last.
   static final List<UnreadableConfig> _keptCopies = [];
 
@@ -270,7 +275,7 @@ class StorageService {
   /// The config is fine again, for example after a manual fix. A copy that was
   /// moved aside still holds the old data, so that report stays or comes back.
   static Map<String, dynamic> _readable(Map<String, dynamic> config) {
-    if (unreadableConfig.value?.movedAside == false) {
+    if (isConfigUnreadable) {
       unreadableConfig.value = _keptCopies.lastOrNull;
     }
     return config;
@@ -422,16 +427,56 @@ class StorageService {
         final entries = (config[section] as List<dynamic>?)
                 ?.cast<Map<String, dynamic>>() ??
             [];
-        final entry = entries.where((e) => e[keyField] == key).firstOrNull;
+        final entry =
+            entries.where((e) => _hasKey(e, key, keyField)).firstOrNull;
         if (entry == null) return PatchResult.missing;
         final newKey = changes[keyField] ?? key;
-        if (newKey != key && entries.any((e) => e[keyField] == newKey)) {
+        if (newKey != key &&
+            entries.any((e) => _keyOf(e, keyField) == newKey)) {
           return PatchResult.conflict;
         }
-        entry.addAll(changes);
+        if (changes.isNotEmpty) {
+          entry.addAll(changes);
+          await _writeConfig(config);
+        }
+        return PatchResult.patched;
+      });
+
+  /// Adds [entry], or returns [PatchResult.conflict] when one with its `path` is
+  /// already there: replacing that one would drop its nginx and database links.
+  static Future<PatchResult> addEntry(
+          String section, Map<String, dynamic> entry) =>
+      _synchronized(() async {
+        final config = await _readConfig();
+        final entries = (config[section] as List<dynamic>?)
+                ?.cast<Map<String, dynamic>>() ??
+            [];
+        if (entries.any((e) => _keyOf(e) == entry['path'])) {
+          return PatchResult.conflict;
+        }
+        config[section] = [...entries, entry];
         await _writeConfig(config);
         return PatchResult.patched;
       });
+
+  /// The key of [entry] as the models read it: as text, whatever its type.
+  static String _keyOf(Map<String, dynamic> entry, [String field = 'path']) =>
+      (entry[field] ?? '').toString();
+
+  /// Whether a change of [key] is about [entry]. Never for an empty key: all
+  /// entries that lack one would count as the same.
+  static bool _hasKey(Map<String, dynamic> entry, String key,
+          [String field = 'path']) =>
+      key.isNotEmpty && _keyOf(entry, field) == key;
+
+  /// The keys whose value differs between two versions of an entry, for
+  /// [patchEntry].
+  static Map<String, dynamic> changedKeys(
+          Map<String, dynamic> old, Map<String, dynamic> updated) =>
+      {
+        for (final MapEntry(:key, :value) in updated.entries)
+          if (value != old[key]) key: value,
+      };
 
   // ── Registered Venvs ──
 
@@ -467,7 +512,7 @@ class StorageService {
       final venvs = (config['registered_venvs'] as List<dynamic>?)
               ?.cast<Map<String, dynamic>>() ??
           [];
-      venvs.removeWhere((v) => v['path'] == path);
+      venvs.removeWhere((v) => _hasKey(v, path));
       config['registered_venvs'] = venvs;
       await _writeConfig(config);
     });
@@ -506,7 +551,7 @@ class StorageService {
       final profiles = (config['profiles'] as List<dynamic>?)
               ?.cast<Map<String, dynamic>>() ??
           [];
-      profiles.removeWhere((p) => p['id'] == id);
+      profiles.removeWhere((p) => _hasKey(p, id, 'id'));
       config['profiles'] = profiles;
       await _writeConfig(config);
     });
@@ -545,7 +590,7 @@ class StorageService {
       final projects = (config['projects'] as List<dynamic>?)
               ?.cast<Map<String, dynamic>>() ??
           [];
-      projects.removeWhere((p) => p['path'] == path);
+      projects.removeWhere((p) => _hasKey(p, path));
       config['projects'] = projects;
       await _writeConfig(config);
     });
@@ -566,25 +611,13 @@ class StorageService {
       await _writeConfig(config);
     });
 
-  static Future<void> addWorkspace(Map<String, dynamic> workspace) =>
-    _synchronized(() async {
-      final config = await _readConfig();
-      final workspaces = (config['workspaces'] as List<dynamic>?)
-              ?.cast<Map<String, dynamic>>() ??
-          [];
-      workspaces.removeWhere((w) => w['path'] == workspace['path']);
-      workspaces.add(workspace);
-      config['workspaces'] = workspaces;
-      await _writeConfig(config);
-    });
-
   static Future<void> removeWorkspace(String path) =>
     _synchronized(() async {
       final config = await _readConfig();
       final workspaces = (config['workspaces'] as List<dynamic>?)
               ?.cast<Map<String, dynamic>>() ??
           [];
-      workspaces.removeWhere((w) => w['path'] == path);
+      workspaces.removeWhere((w) => _hasKey(w, path));
       config['workspaces'] = workspaces;
       await _writeConfig(config);
     });
@@ -654,18 +687,20 @@ class StorageService {
       int httpPort, int longpollingPort, String? excludePath) async {
     final projects = await loadProjects();
     for (final p in projects) {
-      if (excludePath != null && p['path'] == excludePath) continue;
+      if (excludePath != null && _keyOf(p) == excludePath) continue;
       final name = p['name'] ?? '';
-      if (p['httpPort'] == httpPort) {
+      final usedHttp = intOf(p['httpPort']);
+      final usedLongpolling = intOf(p['longpollingPort']);
+      if (usedHttp == httpPort) {
         return 'HTTP port $httpPort is already used by project "$name"';
       }
-      if (p['longpollingPort'] == longpollingPort) {
+      if (usedLongpolling == longpollingPort) {
         return 'Longpolling port $longpollingPort is already used by project "$name"';
       }
-      if (p['httpPort'] == longpollingPort) {
+      if (usedHttp == longpollingPort) {
         return 'Longpolling port $longpollingPort conflicts with HTTP port of project "$name"';
       }
-      if (p['longpollingPort'] == httpPort) {
+      if (usedLongpolling == httpPort) {
         return 'HTTP port $httpPort conflicts with longpolling port of project "$name"';
       }
     }

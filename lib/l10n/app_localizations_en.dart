@@ -2044,6 +2044,28 @@ class AppLocalizationsEn extends AppLocalizations {
       'No Git accounts configured. Add in Settings > Git.';
 
   @override
+  String get entryMissing =>
+      'This item is no longer in the list, so the change was not saved. Another window may have removed it.';
+
+  @override
+  String get entryConfigUnreadable =>
+      'The app cannot read its config file, so the change was not saved.';
+
+  @override
+  String nginxAlreadyLinked(String subdomain) {
+    return 'Another window has already linked this item to the subdomain \"$subdomain\", so nothing was changed.';
+  }
+
+  @override
+  String nginxLeftBehind(String domain) {
+    return 'Nginx was already set up for $domain and stays in place.';
+  }
+
+  @override
+  String get entryPathTaken =>
+      'This folder is already in the list, so nothing was changed.';
+
+  @override
   String get gitAccountNameTaken => 'Another account already has this name.';
 
   @override

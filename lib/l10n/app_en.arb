@@ -788,6 +788,21 @@
   "importDatabase": "Import Database",
   "gitRepositoriesSection": "Git Repositories",
   "noGitAccountsConfigured": "No Git accounts configured. Add in Settings > Git.",
+  "entryMissing": "This item is no longer in the list, so the change was not saved. Another window may have removed it.",
+  "entryConfigUnreadable": "The app cannot read its config file, so the change was not saved.",
+  "nginxAlreadyLinked": "Another window has already linked this item to the subdomain \"{subdomain}\", so nothing was changed.",
+  "@nginxAlreadyLinked": {
+    "placeholders": {
+      "subdomain": { "type": "String" }
+    }
+  },
+  "nginxLeftBehind": "Nginx was already set up for {domain} and stays in place.",
+  "@nginxLeftBehind": {
+    "placeholders": {
+      "domain": { "type": "String" }
+    }
+  },
+  "entryPathTaken": "This folder is already in the list, so nothing was changed.",
   "gitAccountNameTaken": "Another account already has this name.",
   "gitAccountMissing": "This account is no longer in the config file, so nothing was changed. Another window may have removed or renamed it.",
   "gitAccountsUnreadable": "The app cannot read \"gitAccounts\" in its config file odoo_auto_config.json. Your accounts are still in that file. Correct it there; until then accounts cannot be changed here.",

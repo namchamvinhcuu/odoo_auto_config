@@ -1,0 +1,406 @@
+// Regression test cho bug A5/A19: Quick Create ghi config mà không qua provider, nên
+// đóng bằng ESC thì danh sách cũ, và cú bấm kế tiếp xóa mất subdomain vừa đặt; dialog
+// đóng được giữa lúc cài nginx; port viết thành chữ làm dialog quay vòng mãi. Tạo
+// vào thư mục của một project đã có thì ghi đè file của project đó.
+//
+// Màn hình, provider và file đều là thật, trong thư mục tạm, xem
+// `support/redirect_config_io.dart`. Mọi lệnh của `NginxService` là bản giả; lệnh
+// duy nhất chạy thật là `chmod +x` trên script vừa tạo.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:odoo_auto_config/l10n/app_localizations.dart';
+import 'package:odoo_auto_config/models/command_result.dart';
+import 'package:odoo_auto_config/models/profile.dart';
+import 'package:odoo_auto_config/models/project_info.dart';
+import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
+import 'package:odoo_auto_config/screens/odoo_projects/odoo_projects_screen.dart';
+import 'package:odoo_auto_config/screens/quick_create_screen.dart';
+import 'package:odoo_auto_config/services/git_token_service.dart';
+import 'package:odoo_auto_config/services/nginx_service.dart';
+import 'package:odoo_auto_config/services/storage_service.dart';
+import 'package:path/path.dart' as p;
+
+import 'support/mapped_config_io.dart';
+import 'support/redirect_config_io.dart';
+import 'support/widget_io.dart';
+
+/// Notifier thật; [beforeAdd] chạy ngay trước khi project mới được lưu.
+class _ObservedNotifier extends OdooProjectsNotifier {
+  _ObservedNotifier(this.beforeAdd);
+
+  final void Function() beforeAdd;
+
+  @override
+  Future<PatchResult> addProject(ProjectInfo project) {
+    beforeAdd();
+    return super.addProject(project);
+  }
+}
+
+void main() {
+  final l10n = lookupAppLocalizations(const Locale('en'));
+  final dialog = find.byType(QuickCreateDialog);
+
+  late Directory temp;
+  late File config;
+  late String baseDir;
+  late String confDir;
+  late String demo;
+  late ProviderContainer container;
+  late void Function() beforeAdd;
+
+  /// Lệnh reload nginx phải chờ gate này, nếu có.
+  Completer<void>? reloadGate;
+  const ok = CommandResult(exitCode: 0, stdout: '', stderr: '');
+  late CommandResult reloadResult;
+
+  /// File thật, để đọc ghi đồng bộ trong lúc `IOOverrides.global` đang bật.
+  File disk(String path) {
+    final io = IOOverrides.current;
+    IOOverrides.global = null;
+    try {
+      return File(path);
+    } finally {
+      IOOverrides.global = io;
+    }
+  }
+
+  Map<String, dynamic> saved() =>
+      jsonDecode(config.readAsStringSync()) as Map<String, dynamic>;
+
+  List<Map<String, dynamic>> savedProjects() =>
+      (saved()['projects'] as List? ?? []).cast();
+
+  /// Cửa sổ khác ghi danh sách project.
+  void writeProjects(List<Map<String, dynamic>> projects) => config
+      .writeAsStringSync(jsonEncode({...saved(), 'projects': projects}));
+
+  List<ProjectInfo> shown() =>
+      container.read(odooProjectsProvider).requireValue.projects;
+
+  setUp(() async {
+    final created = await Directory.systemTemp.createTemp('oac_quick_create_');
+    temp = Directory(await created.resolveSymbolicLinks());
+    addTearDown(() => temp.delete(recursive: true));
+    config = File(p.join(temp.path, configFileName));
+    baseDir = p.join(temp.path, 'projects');
+    demo = p.join(baseDir, 'demo');
+    confDir = p.join(temp.path, 'conf.d');
+    Directory(baseDir).createSync();
+    Directory(confDir).createSync();
+    File(p.join(temp.path, 'hosts')).writeAsStringSync('127.0.0.1 localhost\n');
+    config.writeAsStringSync(jsonEncode({
+      'settings': {
+        'gridView': false,
+        'nginx': {
+          'confDir': confDir,
+          'domainSuffix': '.x.test',
+          'containerName': 'nginx-test',
+        },
+      },
+      'profiles': [
+        const Profile(
+                id: '1', name: 'dev', venvPath: '/v', odooBinPath: '/o/odoo-bin')
+            .toJson(),
+      ],
+    }));
+
+    // Dialog chỉ xem file token có tồn tại không: cho nó một chỗ trống.
+    IOOverrides.global = MappedConfigIO(temp.path, {
+      ...nginxSystemFiles,
+      GitTokenService.envFilePath: 'no-github.env',
+    })
+      ..checkRedirected();
+    addTearDown(() => IOOverrides.global = null);
+
+    reloadGate = null;
+    reloadResult = ok;
+    final original = NginxService.runCommand;
+    addTearDown(() => NginxService.runCommand = original);
+    NginxService.runCommand = (_, args) async {
+      // Sửa hosts "thành công": thêm dòng của project vào file hosts tạm.
+      if (!args.contains('reload')) {
+        disk(p.join(temp.path, 'hosts'))
+            .writeAsStringSync('127.0.0.1 demo.x.test\n');
+      }
+      if (!args.contains('reload')) return ok;
+      await reloadGate?.future;
+      return reloadResult;
+    };
+
+    beforeAdd = () {};
+    container = ProviderContainer(overrides: [
+      odooProjectsProvider
+          .overrideWith(() => _ObservedNotifier(() => beforeAdd())),
+    ]);
+    addTearDown(container.dispose);
+  });
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.tap(finder);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  Finder field(String label) => find.widgetWithText(TextField, label);
+
+  String portShown(WidgetTester tester, String label) =>
+      tester.widget<TextField>(field(label)).controller!.text;
+
+  /// Mở màn hình rồi mở Quick Create.
+  Future<void> open(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: const Locale('en'),
+        home: const Scaffold(body: OdooProjectsScreen()),
+      ),
+    ));
+    await pumpUntil(tester, 'danh sách project',
+        () => container.read(odooProjectsProvider).hasValue);
+    await tap(tester, find.widgetWithText(FilledButton, l10n.create));
+    await pumpUntil(tester, 'form Quick Create',
+        () => field(l10n.projectName).evaluate().isNotEmpty);
+  }
+
+  /// Điền form cho project `demo` rồi bấm Create Project.
+  Future<void> create(WidgetTester tester) async {
+    await tester.enterText(field(l10n.baseDirectory), baseDir);
+    await tester.enterText(field(l10n.projectName), 'demo');
+    await tester.pump();
+    await tap(tester, find.widgetWithText(FilledButton, l10n.createProject));
+  }
+
+  Future<void> createDone(WidgetTester tester) async {
+    await create(tester);
+    await pumpUntil(tester, 'project được tạo',
+        () => find.text(l10n.done).evaluate().isNotEmpty);
+  }
+
+  Future<void> log(WidgetTester tester, String text) => pumpUntil(tester,
+      'log "$text"', () => find.textContaining(text).evaluate().isNotEmpty);
+
+  Finder closeButton() => find.descendant(
+      of: dialog,
+      matching: find.ancestor(
+          of: find.byIcon(Icons.close), matching: find.byType(IconButton)));
+
+  Future<void> pressEscape(WidgetTester tester) async {
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  /// Mở dialog nginx, rồi bấm [button] trong đó.
+  Future<void> setUpNginx(WidgetTester tester, Finder button) async {
+    await tap(tester, find.text(l10n.setupNginx));
+    await pumpUntil(
+        tester, 'dialog nginx', () => button.evaluate().isNotEmpty);
+    await tap(tester, button);
+  }
+
+  final confirmSetup = find.descendant(
+      of: find.byType(AlertDialog), matching: find.byType(FilledButton));
+
+  for (final exists in [true, false]) {
+    testWidgets(
+        'a listed folder that ${exists ? 'exists' : 'is not on this disk'} is '
+        'refused before anything is written', (tester) async {
+      final conf = disk(p.join(demo, 'odoo.conf'));
+      if (exists) {
+        Directory(demo).createSync();
+        conf.writeAsStringSync('; của người dùng\n');
+      }
+
+      late String before;
+      await tester.runAsync(() async {
+        await open(tester);
+        // Cửa sổ khác thêm project này sau khi dialog đã mở.
+        writeProjects([
+          {
+            'name': 'theirs',
+            'path': demo,
+            'httpPort': 9001,
+            'longpollingPort': 9002,
+            'nginxSubdomain': 'theirs',
+          },
+        ]);
+        before = config.readAsStringSync();
+        await create(tester);
+        await log(tester, l10n.entryPathTaken);
+      });
+
+      expect(config.readAsStringSync(), before);
+      expect(Directory(baseDir).listSync(recursive: true).map((e) => e.path),
+          exists ? unorderedEquals([demo, conf.path]) : isEmpty);
+      if (exists) expect(conf.readAsStringSync(), '; của người dùng\n');
+      expect(find.text(l10n.done), findsNothing);
+      // Sửa tên rồi thử lại được.
+      expect(
+          tester
+              .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, l10n.createProject))
+              .onPressed,
+          isNotNull);
+    });
+  }
+
+  for (final (name, close) in <(String, Future<void> Function(WidgetTester))>[
+    ('ESC', pressEscape),
+    ('the close button', (tester) => tap(tester, closeButton())),
+  ]) {
+    testWidgets('the list shows the new project after closing with $name',
+        (tester) async {
+      await tester.runAsync(() async {
+        await open(tester);
+        await createDone(tester);
+        await close(tester);
+      });
+
+      expect(dialog, findsNothing);
+      expect(
+          find.descendant(
+              of: find.byType(OdooProjectsScreen), matching: find.text('demo')),
+          findsOneWidget);
+      expect(savedProjects().map((project) => project['path']), [demo]);
+      expect(disk(p.join(demo, 'odoo.conf')).existsSync(), isTrue);
+    });
+  }
+
+  testWidgets('nginx setup cannot be closed, and its subdomain survives the '
+      'next click in the list', (tester) async {
+    await tester.runAsync(() async {
+      final gate = reloadGate = Completer<void>();
+      await open(tester);
+      await createDone(tester);
+      await setUpNginx(tester, confirmSetup);
+      await pumpUntil(tester, 'conf được ghi',
+          () => disk(p.join(confDir, 'demo.conf')).existsSync());
+
+      expect(tester.widget<IconButton>(closeButton()).onPressed, isNull);
+      await pressEscape(tester);
+      expect(dialog, findsOneWidget);
+
+      gate.complete();
+      await log(tester, 'Nginx setup: demo.x.test');
+      expect(shown().single.nginxSubdomain, 'demo');
+      await pressEscape(tester);
+      expect(dialog, findsNothing);
+
+      await tap(
+          tester,
+          find.descendant(
+              of: find.byType(Card), matching: find.byIcon(Icons.star_border)));
+      await savesDone();
+    });
+
+    expect(savedProjects().single,
+        allOf(containsPair('nginxSubdomain', 'demo'), containsPair('favourite', true)));
+  });
+
+  testWidgets('linking an nginx conf saves its subdomain and ports',
+      (tester) async {
+    disk(p.join(confDir, 'linked.conf'))
+        .writeAsStringSync('location / { proxy_pass http://127.0.0.1:8169; }\n'
+            'location /longpolling/ { proxy_pass http://127.0.0.1:8172; }\n');
+    await tester.runAsync(() async {
+      await open(tester);
+      await createDone(tester);
+      await setUpNginx(tester, find.text('linked'));
+      await log(tester, 'Nginx linked: linked.x.test');
+    });
+
+    for (final project in [
+      shown().single,
+      ProjectInfo.fromJson(savedProjects().single),
+    ]) {
+      expect((project.nginxSubdomain, project.httpPort, project.longpollingPort),
+          ('linked', 8169, 8172));
+    }
+    expect(disk(p.join(demo, 'odoo.conf')).readAsStringSync(),
+        allOf(contains('8169'), contains('8172')));
+    expect(tester.widget<IconButton>(closeButton()).onPressed, isNotNull);
+  });
+
+  // Setup thì conf và dòng hosts đã có thật: thông báo phải kể cả chúng.
+  final leftBehind = '\n${l10n.nginxLeftBehind('demo.x.test')}';
+  for (final (link, fails, details) in [
+    (true, false, ''),
+    (false, false, leftBehind),
+    (
+      false,
+      true,
+      '$leftBehind\n${l10n.nginxNotFullyApplied('nginx reload: no container')}'
+    ),
+  ]) {
+    testWidgets(
+        '${link ? 'linking' : 'setting up'} nginx for a project another window '
+        'removed says so${fails ? ', with the warning of the setup' : ''}',
+        (tester) async {
+      if (link) {
+        disk(p.join(confDir, 'linked.conf')).writeAsStringSync('# tự viết\n');
+      }
+      if (fails) {
+        reloadResult = const CommandResult(
+            exitCode: 1, stdout: '', stderr: 'no container');
+      }
+      await tester.runAsync(() async {
+        await open(tester);
+        await createDone(tester);
+        writeProjects([]);
+
+        await setUpNginx(tester, link ? find.text('linked') : confirmSetup);
+        await log(tester, 'Nginx failed: ${l10n.entryMissing}$details');
+      });
+      if (link) {
+        expect(find.textContaining('already set up'), findsNothing);
+      }
+
+      expect(savedProjects(), isEmpty);
+      expect(shown(), isEmpty);
+      expect(find.textContaining('Nginx setup: '), findsNothing);
+      expect(find.textContaining('Nginx linked: '), findsNothing);
+      expect(tester.widget<IconButton>(closeButton()).onPressed, isNotNull);
+    });
+  }
+
+  testWidgets('a folder another window lists while the files are written is not '
+      'reported as created', (tester) async {
+    final theirs = {'name': 'theirs', 'path': demo, 'nginxSubdomain': 'theirs'};
+    beforeAdd = () => writeProjects([theirs]);
+    await tester.runAsync(() async {
+      await open(tester);
+      await create(tester);
+      await log(tester, '[ERROR] ${l10n.entryPathTaken}');
+    });
+
+    expect(savedProjects(), [theirs]);
+    expect(find.text(l10n.done), findsNothing);
+    expect(find.text(l10n.setupNginx), findsNothing);
+    expect(tester.widget<IconButton>(closeButton()).onPressed, isNotNull);
+  });
+
+  testWidgets('suggests the next ports when a listed port has the wrong type',
+      (tester) async {
+    writeProjects([
+      {'name': 'a', 'path': '${temp.path}/a', 'httpPort': '9001'},
+      {'name': 'b', 'path': '${temp.path}/b', 'longpollingPort': '9005'},
+    ]);
+    await tester.runAsync(() => open(tester));
+
+    expect(portShown(tester, l10n.httpPort), '9006');
+    expect(portShown(tester, l10n.longpollingPort), '9007');
+  });
+}

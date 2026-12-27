@@ -194,36 +194,51 @@ base class _MemoryIO extends IOOverrides {
 }
 
 class _FakeOdooNotifier extends OdooProjectsNotifier {
-  _FakeOdooNotifier(this.projects, this.updates);
+  _FakeOdooNotifier(this.projects, this.updates, this.result);
 
   final List<ProjectInfo> projects;
   final List<ProjectInfo> updates;
+  final PatchResult result;
 
   @override
   Future<OdooProjectsState> build() async =>
       OdooProjectsState(projects: projects, gridView: false);
 
+  /// Không cửa sổ nào khác đổi file: đọc lại thì vẫn là những gì đã lưu.
   @override
-  Future<void> updateProject(ProjectInfo old, ProjectInfo updated) async {
+  Future<void> reload() async {}
+
+  @override
+  Future<PatchResult> updateProject(
+      ProjectInfo old, ProjectInfo updated) async {
     updates.add(updated);
+    if (result != PatchResult.patched) return result;
     state = AsyncData(OdooProjectsState(projects: [updated], gridView: false));
+    return result;
   }
 }
 
 class _FakeOtherNotifier extends OtherProjectsNotifier {
-  _FakeOtherNotifier(this.workspaces, this.updates);
+  _FakeOtherNotifier(this.workspaces, this.updates, this.result);
 
   final List<WorkspaceInfo> workspaces;
   final List<WorkspaceInfo> updates;
+  final PatchResult result;
 
   @override
   Future<OtherProjectsState> build() async =>
       OtherProjectsState(workspaces: workspaces);
 
   @override
-  Future<void> updateWorkspace(WorkspaceInfo old, WorkspaceInfo updated) async {
+  Future<void> reloadList() async {} // như [_FakeOdooNotifier.reload]
+
+  @override
+  Future<PatchResult> updateWorkspace(
+      WorkspaceInfo old, WorkspaceInfo updated) async {
     updates.add(updated);
+    if (result != PatchResult.patched) return result;
     state = AsyncData(OtherProjectsState(workspaces: [updated]));
+    return result;
   }
 }
 
@@ -241,19 +256,29 @@ void main() {
   late List<WorkspaceInfo> otherUpdates;
   late ValueNotifier<bool> showScreen;
 
+  /// Kết quả của các lần lưu project/workspace.
+  late PatchResult saveResult;
+
   /// Lệnh ('hosts' hoặc 'reload') phải chờ gate của nó, nếu có.
   late Map<String, Completer<void>> gates;
 
   setUp(() {
     showScreen = ValueNotifier(true);
     gates = {};
+    saveResult = PatchResult.patched;
     io = _MemoryIO();
     io.files['odoo_auto_config.json'] = jsonEncode({
       // Dùng cho nhóm xóa, nơi StorageService thật chạy trên file giả.
       for (final key in ['projects', 'workspaces'])
         key: [
           for (final path in [_projectPath, '/fixture/keep'])
-            {'name': p.basename(path), 'path': path, 'type': 'react'},
+            {
+              'name': p.basename(path),
+              'path': path,
+              'type': 'react',
+              // Xóa thì dọn nginx theo subdomain trong file.
+              if (path == _projectPath) 'nginxSubdomain': 'demo',
+            },
         ],
       'settings': {
         'nginx': {
@@ -304,9 +329,11 @@ void main() {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         odooProjectsProvider
-            .overrideWith(() => _FakeOdooNotifier(projects, odooUpdates)),
+            .overrideWith(() =>
+                _FakeOdooNotifier(projects, odooUpdates, saveResult)),
         otherProjectsProvider
-            .overrideWith(() => _FakeOtherNotifier(workspaces, otherUpdates)),
+            .overrideWith(() =>
+                _FakeOtherNotifier(workspaces, otherUpdates, saveResult)),
       ],
       child: MaterialApp(
         locale: const Locale('en'),
@@ -516,6 +543,55 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(storedPaths(storageKey), ['/fixture/keep']);
+      });
+
+      // Setup xong rồi mới biết không lưu được: conf và dòng hosts đã có thật, nên
+      // thông báo phải kể cả domain và cảnh báo của lần setup đó.
+      const leftBehind =
+          '\nNginx was already set up for demo.x.test and stays in place.';
+      for (final (link, fails, details) in [
+        (true, false, ''),
+        (false, false, leftBehind),
+        (false, true, '$leftBehind\n$warning'),
+      ]) {
+        testWidgets(
+            '${link ? 'liên kết conf có sẵn' : 'setup'}: cửa sổ khác đã xóa mục '
+            'này${fails ? ', reload lỗi' : ''} → báo đỏ thay cho thành công',
+            (tester) async {
+          io.files[p.join(_confDir, 'linked.conf')] = '# tự viết\n';
+          if (fails) reloadResult = reloadFailed;
+          saveResult = PatchResult.missing;
+          await open(tester);
+          if (link) {
+            await tester.tap(find.text('linked'));
+            await tester.pumpAndSettle();
+          } else {
+            await confirm(tester, 'Setup Nginx');
+          }
+
+          expect(savedSubdomains(), [link ? 'linked' : 'demo']);
+          expectSnackBar(
+              tester,
+              'This item is no longer in the list, so the change was not saved. '
+              'Another window may have removed it.$details',
+              red: true);
+          await tester.pump(const Duration(seconds: 5));
+          await tester.pumpAndSettle();
+          expect(find.byType(SnackBar), findsNothing);
+        });
+      }
+
+      testWidgets('liên kết conf có sẵn: đổi tab khi dialog đang mở → vẫn lưu',
+          (tester) async {
+        io.files[p.join(_confDir, 'linked.conf')] = '# tự viết\n';
+        await open(tester);
+        showScreen.value = false;
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('linked'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(savedSubdomains(), ['linked']);
       });
 
       for (final fails in [true, false]) {

@@ -82,7 +82,7 @@ void main() async {
     container.read(localeProvider.notifier).load();
     container.read(shortcutProvider.notifier).load();
     container.read(odooProjectsProvider.notifier).reload();
-    container.read(otherProjectsProvider.notifier).reload();
+    container.read(otherProjectsProvider.notifier).reloadList();
     container.read(profileProvider.notifier).refresh();
     container.read(venvProvider.notifier).reload();
     container.read(settingsProvider.notifier).reloadGitAccounts();

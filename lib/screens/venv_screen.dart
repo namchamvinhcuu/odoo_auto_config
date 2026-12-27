@@ -12,6 +12,7 @@ import 'package:odoo_auto_config/services/python_checker_service.dart';
 import 'package:odoo_auto_config/services/venv_service.dart';
 import 'package:odoo_auto_config/widgets/directory_picker_field.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
+import 'package:odoo_auto_config/widgets/save_problem.dart';
 import 'package:odoo_auto_config/widgets/status_card.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'venv/install_requirements_dialog.dart';
@@ -210,6 +211,8 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
   }
 
   Future<void> _renameVenv(VenvInfo venv) async {
+    // Read before the dialog: a tab switch under it disposes this screen.
+    final notifier = ref.read(venvProvider.notifier);
     final controller = TextEditingController(text: venv.label);
     final newLabel = await AppDialog.show<String>(
       context: context,
@@ -240,14 +243,8 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
     );
     controller.dispose();
     if (newLabel != null) {
-      final updated = VenvInfo(
-        path: venv.path,
-        pythonVersion: venv.pythonVersion,
-        pipVersion: venv.pipVersion,
-        isValid: venv.isValid,
-        label: newLabel,
-      );
-      await ref.read(venvProvider.notifier).updateVenv(updated);
+      final result = await notifier.rename(venv.path, newLabel);
+      if (mounted) context.showSaveProblem(result);
     }
   }
 

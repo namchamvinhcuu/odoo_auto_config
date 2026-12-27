@@ -2021,6 +2021,28 @@ class AppLocalizationsVi extends AppLocalizations {
       'Chưa cấu hình tài khoản Git. Thêm tại Settings > Git.';
 
   @override
+  String get entryMissing =>
+      'Mục này không còn trong danh sách nên thay đổi chưa được lưu. Có thể một cửa sổ khác đã gỡ nó.';
+
+  @override
+  String get entryConfigUnreadable =>
+      'App không đọc được file cấu hình nên thay đổi chưa được lưu.';
+
+  @override
+  String nginxAlreadyLinked(String subdomain) {
+    return 'Một cửa sổ khác đã liên kết mục này với subdomain \"$subdomain\" nên không có gì thay đổi.';
+  }
+
+  @override
+  String nginxLeftBehind(String domain) {
+    return 'Nginx đã được cấu hình cho $domain và vẫn còn nguyên.';
+  }
+
+  @override
+  String get entryPathTaken =>
+      'Thư mục này đã có trong danh sách nên không có gì thay đổi.';
+
+  @override
   String get gitAccountNameTaken => 'Đã có tài khoản khác dùng tên này.';
 
   @override

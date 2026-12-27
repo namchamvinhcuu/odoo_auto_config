@@ -1990,6 +1990,26 @@ class AppLocalizationsKo extends AppLocalizations {
   String get noGitAccountsConfigured => '구성된 Git 계정이 없습니다. 설정 > Git에서 추가하세요.';
 
   @override
+  String get entryMissing =>
+      '이 항목이 목록에 더 이상 없어 변경 사항이 저장되지 않았습니다. 다른 창에서 제거했을 수 있습니다.';
+
+  @override
+  String get entryConfigUnreadable => '앱이 설정 파일을 읽을 수 없어 변경 사항이 저장되지 않았습니다.';
+
+  @override
+  String nginxAlreadyLinked(String subdomain) {
+    return '다른 창에서 이미 이 항목을 서브도메인 \"$subdomain\"에 연결하여 아무것도 변경되지 않았습니다.';
+  }
+
+  @override
+  String nginxLeftBehind(String domain) {
+    return '$domain에 대한 Nginx 설정은 이미 완료되어 그대로 남아 있습니다.';
+  }
+
+  @override
+  String get entryPathTaken => '이 폴더는 이미 목록에 있어 아무것도 변경되지 않았습니다.';
+
+  @override
   String get gitAccountNameTaken => '이미 이 이름을 사용하는 계정이 있습니다.';
 
   @override

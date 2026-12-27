@@ -5,6 +5,7 @@
 // `HomeScreen` đọc config thật, nên mọi `File` được chuyển sang thư mục tạm, xem
 // `support/redirect_config_io.dart`. Không bấm "Open folder": nó mở Finder thật.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,7 @@ import 'package:odoo_auto_config/l10n/app_localizations.dart';
 import 'package:odoo_auto_config/main.dart';
 import 'package:odoo_auto_config/providers/docker_status_provider.dart';
 import 'package:odoo_auto_config/providers/locale_provider.dart';
+import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/providers/update_provider.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:odoo_auto_config/services/update_service.dart';
@@ -50,6 +52,12 @@ class _FakeLocaleNotifier extends LocaleNotifier {
 
   @override
   Locale? build() => locale;
+}
+
+class _FailingProjectsNotifier extends OdooProjectsNotifier {
+  @override
+  Future<OdooProjectsState> build() async =>
+      throw const FileSystemException('Permission denied');
 }
 
 /// Thêm file của `InstanceService`, thứ `HomeScreen` đọc khi mở.
@@ -213,6 +221,7 @@ void main() {
       Locale locale, {
       DockerStatus docker = const DockerStatus(),
       UpdateState update = const UpdateState(),
+      List<Override> overrides = const [],
     }) async {
       useMinimumWindow(tester);
       await tester.pumpWidget(
@@ -222,6 +231,7 @@ void main() {
                 .overrideWith(() => _FakeDockerStatusNotifier(docker)),
             updateProvider.overrideWith(() => _FakeUpdateNotifier(update)),
             localeProvider.overrideWith(() => _FakeLocaleNotifier(locale)),
+            ...overrides,
           ],
           child: const OdooAutoConfigApp(),
         ),
@@ -300,16 +310,43 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('opens and shows the error when values have the wrong type',
+    // Regression test cho bug A19: một giá trị sai kiểu che mất cả danh sách.
+    testWidgets('opens and shows the projects when values have the wrong type',
         (tester) async {
-      config.writeAsStringSync('{"settings": {"themeMode": 1, "seedColor": "x", '
-          '"locale": 3, "shortcuts": [1]}, '
-          '"projects": [{"path": "/p/old", "httpPort": "8069"}]}');
+      config.writeAsStringSync(jsonEncode({
+        'settings': {
+          'themeMode': 1,
+          'seedColor': 'x',
+          'locale': 3,
+          'shortcuts': [1],
+          'gridView': 1,
+        },
+        'projects': [
+          {
+            'name': 'old-project',
+            'path': p.join(p.dirname(config.path), 'old'),
+            'httpPort': '8069',
+            'favourite': 'x',
+          },
+        ],
+      }));
 
       await pumpHome(tester, const Locale('en'));
 
-      expect(find.textContaining("type 'String' is not a subtype of type 'int?'"),
-          findsOneWidget);
+      expect(find.text('old-project'), findsOneWidget);
+      expect(banner, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('opens and shows why the projects cannot be loaded',
+        (tester) async {
+      config.writeAsStringSync('{}');
+
+      await pumpHome(tester, const Locale('en'), overrides: [
+        odooProjectsProvider.overrideWith(_FailingProjectsNotifier.new),
+      ]);
+
+      expect(find.textContaining('Permission denied'), findsOneWidget);
       expect(banner, findsNothing);
       expect(tester.takeException(), isNull);
     });

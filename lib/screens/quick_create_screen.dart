@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/models/folder_structure_config.dart';
+import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:odoo_auto_config/models/profile.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
+import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/services/folder_structure_service.dart';
 import 'package:odoo_auto_config/services/git_token_service.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
@@ -17,15 +20,16 @@ import 'package:odoo_auto_config/templates/odoo_templates.dart';
 import 'package:odoo_auto_config/widgets/directory_picker_field.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 import 'package:odoo_auto_config/widgets/nginx_setup_dialog.dart';
+import 'package:odoo_auto_config/widgets/save_problem.dart';
 
-class QuickCreateDialog extends StatefulWidget {
+class QuickCreateDialog extends ConsumerStatefulWidget {
   const QuickCreateDialog({super.key});
 
   @override
-  State<QuickCreateDialog> createState() => _QuickCreateDialogState();
+  ConsumerState<QuickCreateDialog> createState() => _QuickCreateDialogState();
 }
 
-class _QuickCreateDialogState extends State<QuickCreateDialog> {
+class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
   final _folderService = FolderStructureService();
   final _projectNameController = TextEditingController();
   final _httpPortController = TextEditingController();
@@ -55,8 +59,8 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
     // Find max port across all projects
     int maxPort = 8068;
     for (final pr in projectsJson) {
-      final hp = pr['httpPort'] as int? ?? 0;
-      final lp = pr['longpollingPort'] as int? ?? 0;
+      final hp = intOf(pr['httpPort']) ?? 0;
+      final lp = intOf(pr['longpollingPort']) ?? 0;
       if (hp > maxPort) maxPort = hp;
       if (lp > maxPort) maxPort = lp;
     }
@@ -107,7 +111,18 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
       return;
     }
 
+    // Before anything is written: a listed folder is a project of the user.
+    final projectPath = p.join(_baseDir, projectName);
+    final listed = (await StorageService.loadProjects())
+        .any((entry) => entry['path'] == projectPath);
+
     if (!mounted) return;
+    if (listed) {
+      setState(() => _logs.add('[ERROR] ${context.l10n.entryPathTaken}'));
+      return;
+    }
+    final notifier = ref.read(odooProjectsProvider.notifier);
+    final l10n = context.l10n;
     setState(() {
       _creating = true;
       _portError = null;
@@ -130,8 +145,6 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
       );
       final folderLogs = await _folderService.generate(folderConfig);
       setState(() => _logs.addAll(folderLogs));
-
-      final projectPath = folderConfig.projectPath;
 
       final confPath = p.join(projectPath, 'odoo.conf');
       final filestorePath = p.join(projectPath, 'filestore');
@@ -231,7 +244,8 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
         longpollingPort: lpPort,
         createdAt: DateTime.now().toIso8601String(),
       );
-      await StorageService.addProject(projectInfo.toJson());
+      final problem = (await notifier.addProject(projectInfo)).problem(l10n);
+      if (problem != null) throw NotSavedException(problem);
 
       setState(() {
         _logs.add('');
@@ -264,6 +278,8 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
   Future<void> _setupNginx() async {
     final proj = _createdProject;
     if (proj == null) return;
+    final notifier = ref.read(odooProjectsProvider.notifier);
+    final l10n = context.l10n;
 
     final nginx = await NginxService.loadSettings();
     final suffix = (nginx['domainSuffix'] ?? '').toString();
@@ -292,8 +308,10 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
         usedPorts: usedPorts,
       ),
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
 
+    // Closing the dialog now would hide the result.
+    context.setDialogRunning(true);
     try {
       if (result.isLink) {
         // Link existing conf — just update the subdomain, no new conf created
@@ -320,7 +338,9 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
             }
           }
         }
-        await StorageService.addProject(updated.toJson());
+        final problem =
+            (await notifier.updateProject(proj, updated)).problem(l10n);
+        if (problem != null) throw NotSavedException(problem);
         if (mounted) {
           setState(() {
             _createdProject = updated;
@@ -336,7 +356,9 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
         longpollingPort: proj.longpollingPort,
       );
       final updated = proj.copyWith(nginxSubdomain: () => result.subdomain);
-      await StorageService.addProject(updated.toJson());
+      final problem = (await notifier.updateProject(proj, updated))
+          .problem(l10n, nginxDomain: domain, warning: warning);
+      if (problem != null) throw NotSavedException(problem);
       if (mounted) {
         setState(() {
           _createdProject = updated;
@@ -352,6 +374,8 @@ class _QuickCreateDialogState extends State<QuickCreateDialog> {
           _logs.add('\x1B[0;31m[-] Nginx failed: $e\x1B[0m');
         });
       }
+    } finally {
+      if (mounted) context.setDialogRunning(false);
     }
   }
 

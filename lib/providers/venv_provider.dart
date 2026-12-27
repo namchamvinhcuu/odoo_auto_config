@@ -64,8 +64,9 @@ class VenvNotifier extends AsyncNotifier<VenvState> {
     state = AsyncData(VenvState(registeredVenvs: venvs));
   }
 
+  /// A venv that is already registered keeps its entry, and so its label.
   Future<void> register(VenvInfo venv) async {
-    await StorageService.addRegisteredVenv(venv.toJson());
+    await StorageService.addEntry('registered_venvs', venv.toJson());
     await reload();
   }
 
@@ -74,9 +75,11 @@ class VenvNotifier extends AsyncNotifier<VenvState> {
     await reload();
   }
 
-  Future<void> updateVenv(VenvInfo venv) async {
-    await StorageService.addRegisteredVenv(venv.toJson());
+  Future<PatchResult> rename(String path, String label) async {
+    final result = await StorageService.patchEntry(
+        'registered_venvs', path, {'label': label});
     await reload();
+    return result;
   }
 }
 

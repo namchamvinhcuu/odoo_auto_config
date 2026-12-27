@@ -25,10 +25,10 @@ class VenvInfo {
       };
 
   factory VenvInfo.fromJson(Map<String, dynamic> json) => VenvInfo(
-        path: json['path'] as String? ?? '',
-        pythonVersion: json['pythonVersion'] as String? ?? '',
-        pipVersion: json['pipVersion'] as String? ?? '',
+        path: (json['path'] ?? '').toString(),
+        pythonVersion: (json['pythonVersion'] ?? '').toString(),
+        pipVersion: (json['pipVersion'] ?? '').toString(),
         isValid: true, // Will be re-validated on load
-        label: json['label'] as String? ?? '',
+        label: (json['label'] ?? '').toString(),
       );
 }

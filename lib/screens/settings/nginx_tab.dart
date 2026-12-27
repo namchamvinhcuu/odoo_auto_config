@@ -46,24 +46,44 @@ class _NginxTabState extends ConsumerState<NginxTab> {
 
   // ── Nginx settings ──
 
+  /// The form as it was last loaded: a save writes only what differs from it.
+  Map<String, String> _loaded = {};
+
+  Map<String, String> get _form => {
+        'confDir': _confDirController.text.trim(),
+        'domainSuffix': _domainSuffixController.text.trim(),
+        'containerName': _containerNameController.text.trim(),
+      };
+
   Future<void> _loadNginxSettings() async {
+    await _fillForm();
+    if (mounted && _hasNginxConfig) _checkPorts();
+  }
+
+  Future<void> _fillForm() async {
     final nginx = await NginxService.loadSettings();
+    if (!mounted) return;
     _confDirController.text = (nginx['confDir'] ?? '').toString();
     _domainSuffixController.text = (nginx['domainSuffix'] ?? '').toString();
     _containerNameController.text =
         (nginx['containerName'] ?? 'nginx').toString();
-    if (mounted) {
-      setState(() {}); // rebuild to update _hasNginxConfig
-      if (_hasNginxConfig) _checkPorts();
-    }
+    // A key the file lacks is not "loaded", so the first save writes it.
+    _loaded = {
+      for (final MapEntry(:key, :value) in _form.entries)
+        if (nginx.containsKey(key)) key: value,
+    };
+    setState(() {}); // rebuild to update _hasNginxConfig
   }
 
-  Future<void> _saveNginxSettings() async {
+  /// Saves the edited fields, or with [all] every field, and then shows what the
+  /// file holds.
+  Future<void> _saveNginxSettings({bool all = false}) async {
+    final form = _form;
     await NginxService.saveSettings({
-      'confDir': _confDirController.text.trim(),
-      'domainSuffix': _domainSuffixController.text.trim(),
-      'containerName': _containerNameController.text.trim(),
+      for (final MapEntry(:key, :value) in form.entries)
+        if (all || _loaded[key] != value) key: value,
     });
+    await _fillForm();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.nginxSaved)),
@@ -313,7 +333,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
       _domainSuffixController.clear();
       _containerNameController.text = 'nginx';
     });
-    await _saveNginxSettings();
+    await _saveNginxSettings(all: true);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.nginxDeleted)),
@@ -328,7 +348,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
         onCreated: (confDir, domain) {
           _confDirController.text = confDir;
           _domainSuffixController.text = '.$domain';
-          _saveNginxSettings();
+          _saveNginxSettings(all: true);
           setState(() {
             _editingNginx = false;
           });

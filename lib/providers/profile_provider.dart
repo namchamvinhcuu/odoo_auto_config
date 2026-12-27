@@ -26,9 +26,17 @@ class ProfileNotifier extends AsyncNotifier<ProfileState> {
     );
   }
 
-  Future<void> addOrUpdate(Profile profile) async {
+  Future<void> add(Profile profile) async {
     await StorageService.addOrUpdateProfile(profile.toJson());
     state = AsyncData(await _load());
+  }
+
+  /// Saves only what differs between [old] and [updated].
+  Future<PatchResult> updateProfile(Profile old, Profile updated) async {
+    final result = await StorageService.patchEntry('profiles', old.id,
+        StorageService.changedKeys(old.toJson(), updated.toJson()));
+    state = AsyncData(await _load());
+    return result;
   }
 
   Future<void> remove(String id) async {
@@ -37,7 +45,8 @@ class ProfileNotifier extends AsyncNotifier<ProfileState> {
   }
 
   Future<void> refresh() async {
-    state = const AsyncLoading();
+    // A list that is already shown stays: another window's save calls this too.
+    if (!state.hasValue) state = const AsyncLoading();
     // A failed load must end the loading state, or the screen spins forever.
     state = await AsyncValue.guard(_load);
   }

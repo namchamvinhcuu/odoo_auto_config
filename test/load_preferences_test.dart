@@ -2,6 +2,9 @@
 // "8069") làm `main` ném lỗi trước `runApp`, nên cửa sổ không mở. Config đó vẫn
 // đọc được, nên không được coi là hỏng và không được chuyển đi.
 //
+// Danh sách project và profile chấp nhận mọi giá trị sai kiểu bên trong, nên chỉ
+// còn lỗi đọc file mới làm chúng tải thất bại.
+//
 // Chạy trên file thật trong thư mục tạm, xem `support/redirect_config_io.dart`.
 
 @Timeout(Duration(seconds: 20))
@@ -41,6 +44,15 @@ final class _LoggingIO extends RedirectConfigIO {
 
   @override
   Stdout get stderr => log;
+}
+
+/// Đọc luôn thất bại, như khi không có quyền.
+class _DeniedFile extends ObservedFile {
+  _DeniedFile(super.real);
+
+  @override
+  Future<Uint8List> readAsBytes() async =>
+      throw const FileSystemException('Permission denied');
 }
 
 void main() {
@@ -96,7 +108,10 @@ void main() {
 
   group('loadPreferences', () {
     /// [failing] = tên của các phần không đọc được, như trong log.
-    Future<void> loadAndCheck(Set<String> failing) async {
+    Future<void> loadAndCheck(Set<String> failing,
+        {String reason = 'is not a subtype of type',
+        bool gridView = false,
+        List<String> projects = const ['demo']}) async {
       final bytes = await config.readAsBytes();
       final reports = <UnreadableConfig?>[];
       void record() => reports.add(StorageService.unreadableConfig.value);
@@ -122,13 +137,13 @@ void main() {
           failing.contains('shortcuts')
               ? ShortcutService.defaults()
               : {ShortcutActions.newWindow: shortcut});
-      final projects = container.read(odooProjectsProvider);
+      final loaded = container.read(odooProjectsProvider);
       if (failing.contains('Odoo projects')) {
-        expect(projects.hasError, isTrue);
-        expect(projects.isLoading, isFalse);
+        expect(loaded.hasError, isTrue);
+        expect(loaded.isLoading, isFalse);
       } else {
-        expect(projects.requireValue.gridView, isFalse);
-        expect(projectNames(), ['demo']);
+        expect(loaded.requireValue.gridView, gridView);
+        expect(projectNames(), projects);
       }
 
       // Có lỗi nào thì log lỗi đó, kèm lý do.
@@ -137,7 +152,7 @@ void main() {
         expect(
             failures(),
             contains(allOf(startsWith('Cannot load $name from the config: '),
-                contains('is not a subtype of type'))));
+                contains(reason))));
       }
 
       expect(reports, isEmpty);
@@ -156,7 +171,6 @@ void main() {
       ('seedColor', 'teal', 'theme'),
       ('locale', 3, 'locale'),
       ('shortcuts', [1], 'shortcuts'),
-      ('gridView', 'no', 'Odoo projects'),
     ]) {
       test('loads the others when $key has the wrong type', () async {
         await write(
@@ -165,43 +179,52 @@ void main() {
       });
     }
 
-    test('loads the others when a project has its port as text', () async {
+    // Regression test cho bug A19: một giá trị sai che mất cả danh sách project.
+    test('loads everything when a project has its port as text', () async {
       await write(validSettings(),
-          [project('demo', 8069), project('bad', '8069')]);
-      await loadAndCheck({'Odoo projects'});
+          [project('demo', 8069), project('bad', '8169')]);
+      await loadAndCheck({}, projects: ['bad', 'demo']);
+      expect(
+          container
+              .read(odooProjectsProvider)
+              .requireValue
+              .projects
+              .map((project) => project.httpPort),
+          [8169, 8069]);
     });
 
-    test('completes when nothing can be loaded', () async {
+    test('uses the default view when gridView has the wrong type', () async {
+      await write(
+          validSettings()..['gridView'] = 'no', [project('demo', 8069)]);
+      await loadAndCheck({}, gridView: true);
+    });
+
+    test('loads the projects when every other value is bad', () async {
       await write({
         'themeMode': 1,
         'seedColor': 'teal',
         'locale': 3,
         'shortcuts': [1],
-        'gridView': 'no',
+        'gridView': false,
       }, [
-        project('bad', '8069')
+        project('demo', '8069')
       ]);
-      await loadAndCheck({'theme', 'locale', 'shortcuts', 'Odoo projects'});
+      await loadAndCheck({'theme', 'locale', 'shortcuts'});
     });
 
-    for (final (name, settings, badPort) in <(String, Object, Object)>[
-      ('port', false, '8069'),
-      ('gridView', 'no', 8069),
-    ]) {
-      test('the projects appear on reload once a bad $name is fixed',
-          () async {
-        await write(
-            validSettings()..['gridView'] = settings, [project('demo', badPort)]);
-        await isolated(() => loadPreferences(container));
-        expect(container.read(odooProjectsProvider).hasError, isTrue);
+    test('completes when nothing can be loaded, and the projects appear on '
+        'reload once the config can be read', () async {
+      await write(validSettings(), [project('demo', 8069)]);
+      io.wrapConfig = _DeniedFile.new;
+      await loadAndCheck({'theme', 'locale', 'shortcuts', 'Odoo projects'},
+          reason: 'Permission denied');
 
-        await write(validSettings(), [project('demo', 8069)]);
-        await isolated(container.read(odooProjectsProvider.notifier).reload);
+      io.wrapConfig = null;
+      await isolated(container.read(odooProjectsProvider.notifier).reload);
 
-        expect(container.read(odooProjectsProvider).hasError, isFalse);
-        expect(projectNames(), ['demo']);
-      });
-    }
+      expect(container.read(odooProjectsProvider).hasError, isFalse);
+      expect(projectNames(), ['demo']);
+    });
 
     test('adding a project keeps a bad entry in the config', () async {
       final bad = project('bad', '8069');
@@ -216,12 +239,12 @@ void main() {
         longpollingPort: 8073,
         createdAt: '2026-01-01',
       );
-      // Lưu xong mới đọc lại, và lần đọc lại gặp giá trị sai.
-      await expectLater(
-          isolated(() =>
+      expect(
+          await isolated(() =>
               container.read(odooProjectsProvider.notifier).addProject(added)),
-          throwsA(isA<TypeError>()));
+          PatchResult.patched);
 
+      expect(projectNames(), ['bad', 'new']);
       expect(jsonDecode(await config.readAsString()), {
         'settings': validSettings(),
         'projects': [bad, added.toJson()],
@@ -259,7 +282,7 @@ void main() {
 
   // Regression test cho bug: lần đọc lại lỗi thì trạng thái loading còn mãi, và
   // màn hình Profiles quay vòng không dứt.
-  test('refreshing profiles with a bad value ends in an error, then recovers',
+  test('refreshing profiles that cannot be read ends in an error, then recovers',
       () async {
     Future<void> writeProfile(Object dbPort) => config.writeAsString(jsonEncode({
           'profiles': [
@@ -269,21 +292,43 @@ void main() {
     String shown() => container.read(profileProvider).when(
           loading: () => 'loading',
           error: (_, _) => 'error',
-          data: (state) => state.profiles.single.name,
+          data: (state) =>
+              '${state.profiles.single.name} ${state.profiles.single.dbPort}',
         );
     Future<void> refresh() =>
         isolated(container.read(profileProvider.notifier).refresh);
 
     await writeProfile(5432);
     await isolated(() => container.read(profileProvider.future));
-    expect(shown(), 'demo');
+    expect(shown(), 'demo 5432');
 
-    await writeProfile('5432');
+    // Sai kiểu thì vẫn hiện (A19).
+    await writeProfile('5433');
+    await refresh();
+    expect(shown(), 'demo 5433');
+
+    io.wrapConfig = _DeniedFile.new;
     await refresh();
     expect(shown(), 'error');
 
-    await writeProfile(5432);
+    io.wrapConfig = null;
     await refresh();
-    expect(shown(), 'demo');
+    expect(shown(), 'demo 5433');
+  });
+
+  // Regression test cho bug A18: cửa sổ khác lưu bất cứ gì cũng làm danh sách
+  // profile chớp về vòng quay.
+  test('refreshing profiles keeps the shown list until the new one is there',
+      () async {
+    await config.writeAsString('{"profiles": [{"id": "1", "name": "old"}]}');
+    await isolated(() => container.read(profileProvider.future));
+    final states = <AsyncValue<ProfileState>>[];
+    container.listen(profileProvider, (_, next) => states.add(next));
+
+    await config.writeAsString('{"profiles": [{"id": "1", "name": "new"}]}');
+    await isolated(container.read(profileProvider.notifier).refresh);
+
+    expect(states.map((state) => state.isLoading), [false]);
+    expect(states.single.requireValue.profiles.single.name, 'new');
   });
 }

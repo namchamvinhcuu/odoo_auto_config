@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/models/command_result.dart';
+import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'command_runner.dart';
 import 'platform_service.dart';
@@ -329,13 +330,20 @@ class NginxService {
 
   static Future<Map<String, dynamic>> loadSettings() async {
     final settings = await StorageService.loadSettings();
-    return (settings['nginx'] as Map<String, dynamic>?) ?? {};
+    return _nginxOf(settings);
   }
 
-  static Future<void> saveSettings(Map<String, dynamic> nginx) async {
+  /// Saves only the keys in [changes]; the others may have been changed by
+  /// another window.
+  static Future<void> saveSettings(Map<String, dynamic> changes) async {
     await StorageService.updateSettings((settings) {
-      settings['nginx'] = nginx;
+      settings['nginx'] = {..._nginxOf(settings), ...changes};
     });
+  }
+
+  static Map<String, dynamic> _nginxOf(Map<String, dynamic> settings) {
+    final saved = settings['nginx'];
+    return saved is Map<String, dynamic> ? saved : {};
   }
 
   /// Ensure domain suffix starts with a dot
@@ -429,8 +437,8 @@ class NginxService {
     for (final p in projects) {
       final name = (p['name'] ?? '').toString();
       if (await isNginxSetup(confDir, sanitizeSubdomain(name))) {
-        final http = p['httpPort'] as int? ?? 0;
-        final lp = p['longpollingPort'] as int? ?? 0;
+        final http = intOf(p['httpPort']) ?? 0;
+        final lp = intOf(p['longpollingPort']) ?? 0;
         if (http > 0) usedPorts[http] = name;
         if (lp > 0) usedPorts[lp] = name;
       }
@@ -441,7 +449,7 @@ class NginxService {
     for (final w in workspaces) {
       final name = (w['name'] ?? '').toString();
       if (await isNginxSetup(confDir, sanitizeSubdomain(name))) {
-        final port = w['port'] as int? ?? 0;
+        final port = intOf(w['port']) ?? 0;
         if (port > 0) usedPorts[port] = name;
       }
     }

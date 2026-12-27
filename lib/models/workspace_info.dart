@@ -1,3 +1,5 @@
+import 'json_values.dart';
+
 class WorkspaceInfo {
   final String name;
   final String path;
@@ -56,8 +58,8 @@ class WorkspaceInfo {
         type: (json['type'] ?? '').toString(),
         description: (json['description'] ?? '').toString(),
         createdAt: (json['createdAt'] ?? '').toString(),
-        favourite: json['favourite'] as bool? ?? false,
-        port: json['port'] as int?,
-        nginxSubdomain: json['nginxSubdomain'] as String?,
+        favourite: boolOf(json['favourite']) ?? false,
+        port: intOf(json['port']),
+        nginxSubdomain: json['nginxSubdomain']?.toString(),
       );
 }

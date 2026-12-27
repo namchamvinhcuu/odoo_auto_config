@@ -3610,6 +3610,36 @@ abstract class AppLocalizations {
   /// **'No Git accounts configured. Add in Settings > Git.'**
   String get noGitAccountsConfigured;
 
+  /// No description provided for @entryMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'This item is no longer in the list, so the change was not saved. Another window may have removed it.'**
+  String get entryMissing;
+
+  /// No description provided for @entryConfigUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'The app cannot read its config file, so the change was not saved.'**
+  String get entryConfigUnreadable;
+
+  /// No description provided for @nginxAlreadyLinked.
+  ///
+  /// In en, this message translates to:
+  /// **'Another window has already linked this item to the subdomain \"{subdomain}\", so nothing was changed.'**
+  String nginxAlreadyLinked(String subdomain);
+
+  /// No description provided for @nginxLeftBehind.
+  ///
+  /// In en, this message translates to:
+  /// **'Nginx was already set up for {domain} and stays in place.'**
+  String nginxLeftBehind(String domain);
+
+  /// No description provided for @entryPathTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'This folder is already in the list, so nothing was changed.'**
+  String get entryPathTaken;
+
   /// No description provided for @gitAccountNameTaken.
   ///
   /// In en, this message translates to:

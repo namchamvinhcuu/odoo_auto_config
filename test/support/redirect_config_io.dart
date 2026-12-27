@@ -159,6 +159,9 @@ class ObservedFile extends Fake implements File {
   Future<bool> exists() => _real.exists();
 
   @override
+  bool existsSync() => _real.existsSync();
+
+  @override
   Future<File> create({bool recursive = false, bool exclusive = false}) =>
       _real.create(recursive: recursive, exclusive: exclusive);
 

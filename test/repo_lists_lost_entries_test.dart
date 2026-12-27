@@ -20,6 +20,7 @@ import 'package:odoo_auto_config/services/git_token_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/mapped_config_io.dart';
 import 'support/redirect_config_io.dart';
 import 'support/widget_io.dart';
 
@@ -338,6 +339,41 @@ void main() {
         ['module_one', 'module_two']);
     expect(find.byIcon(Icons.error_outline), findsNothing);
   }, skip: skipModes);
+
+  // Script mới không chứa token, và máy này không có ~/.secrets/github.env.
+  for (final (name, accounts, modules, error) in [
+    (
+      'uses the token of the default account',
+      [
+        {'name': 'a', 'token': 'fake-token'},
+      ],
+      ['module_one'],
+      findsNothing,
+    ),
+    ('says when no account has a token', <Object>[], <String>[], findsOneWidget),
+  ]) {
+    testWidgets('PublishModulesDialog: a script without a token $name',
+        (tester) async {
+      Directory(p.join(project, 'addons', 'module_one')).createSync();
+      saveSettings({'gitAccounts': accounts});
+      final script = File(p.join(project, 'git-repositories.sh'));
+      IOOverrides.global = MappedConfigIO(
+          temp.path, {GitTokenService.envFilePath: 'no-github.env'})
+        ..checkRedirected();
+
+      await tester.runAsync(() async {
+        await script.writeAsString('ORG_NAME="demo-org"\n');
+        await open(tester, PublishModulesDialog(projectPath: project));
+      });
+
+      expect(
+          tester
+              .widgetList<ListTile>(find.byType(ListTile))
+              .map((tile) => (tile.title! as Text).data),
+          modules);
+      expect(find.text(l10n.publishModulesNoToken), error);
+    });
+  }
 
   test('git is replaced and the config is redirected', () async {
     expect(await GitService.gitPath, 'false');

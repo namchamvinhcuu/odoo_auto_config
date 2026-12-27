@@ -1,3 +1,5 @@
+import 'json_values.dart';
+
 class ProjectInfo {
   final String name;
   final String path;
@@ -61,11 +63,11 @@ class ProjectInfo {
         name: (json['name'] ?? '').toString(),
         path: (json['path'] ?? '').toString(),
         description: (json['description'] ?? '').toString(),
-        httpPort: json['httpPort'] as int? ?? 8069,
-        longpollingPort: json['longpollingPort'] as int? ?? 8072,
+        httpPort: intOf(json['httpPort']) ?? 8069,
+        longpollingPort: intOf(json['longpollingPort']) ?? 8072,
         createdAt: (json['createdAt'] ?? '').toString(),
-        favourite: json['favourite'] as bool? ?? false,
-        nginxSubdomain: json['nginxSubdomain'] as String?,
-        dbName: json['dbName'] as String?,
+        favourite: boolOf(json['favourite']) ?? false,
+        nginxSubdomain: json['nginxSubdomain']?.toString(),
+        dbName: json['dbName']?.toString(),
       );
 }

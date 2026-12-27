@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
+import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
@@ -38,8 +39,8 @@ class _ImportProjectDialogState extends State<ImportProjectDialog> {
     final projectsJson = await StorageService.loadProjects();
     int maxPort = 8068;
     for (final pr in projectsJson) {
-      final hp = pr['httpPort'] as int? ?? 0;
-      final lp = pr['longpollingPort'] as int? ?? 0;
+      final hp = intOf(pr['httpPort']) ?? 0;
+      final lp = intOf(pr['longpollingPort']) ?? 0;
       if (hp > maxPort) maxPort = hp;
       if (lp > maxPort) maxPort = lp;
     }
