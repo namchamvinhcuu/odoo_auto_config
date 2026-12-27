@@ -1,5 +1,6 @@
 // Banner báo config không đọc được: nói đúng file đang giữ dữ liệu, và không phá
-// layout của `HomeScreen` ở cửa sổ nhỏ nhất (800x600).
+// layout của `HomeScreen` ở cửa sổ nhỏ nhất (800x600). Banner báo lần lưu lỗi
+// (`SaveErrorBanner`) cũng vậy.
 //
 // `HomeScreen` đọc config thật, nên mọi `File` được chuyển sang thư mục tạm, xem
 // `support/redirect_config_io.dart`. Không bấm "Open folder": nó mở Finder thật.
@@ -7,6 +8,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +19,7 @@ import 'package:odoo_auto_config/providers/locale_provider.dart';
 import 'package:odoo_auto_config/providers/update_provider.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:odoo_auto_config/services/update_service.dart';
+import 'package:odoo_auto_config/widgets/save_error_banner.dart';
 import 'package:odoo_auto_config/widgets/unreadable_config_banner.dart';
 import 'package:path/path.dart' as p;
 
@@ -70,10 +73,19 @@ void main() {
     movedAside: true,
   );
 
+  const saveError = FileSystemException(
+    'Cannot open file',
+    '$folder/$configFileName.tmp',
+    OSError('No space left on device', 28),
+  );
+
   final source = StorageService.unreadableConfig;
+  final saveErrorSource = StorageService.lastSaveError;
   final banner = find.byType(MaterialBanner);
   final ownBanner = find.descendant(
       of: find.byType(UnreadableConfigBanner), matching: banner);
+  final saveBanner =
+      find.descendant(of: find.byType(SaveErrorBanner), matching: banner);
 
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -88,8 +100,13 @@ void main() {
     await roboto.load();
   });
 
-  setUp(StorageService.resetUnreadableConfig);
-  tearDown(StorageService.resetUnreadableConfig);
+  void resetReports() {
+    StorageService.resetUnreadableConfig();
+    saveErrorSource.value = null;
+  }
+
+  setUp(resetReports);
+  tearDown(resetReports);
 
   void useMinimumWindow(WidgetTester tester) {
     tester.view.physicalSize = const Size(800, 600);
@@ -106,7 +123,8 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           locale: locale,
           home: const Scaffold(
-            body: Column(children: [UnreadableConfigBanner()]),
+            body: Column(
+                children: [UnreadableConfigBanner(), SaveErrorBanner()]),
           ),
         ),
       ));
@@ -118,6 +136,7 @@ void main() {
 
       expect(banner, findsNothing);
       expect(tester.getSize(find.byType(UnreadableConfigBanner)).height, 0);
+      expect(tester.getSize(find.byType(SaveErrorBanner)).height, 0);
     });
 
     for (final locale in AppLocalizations.supportedLocales) {
@@ -143,6 +162,28 @@ void main() {
         await tester.pump();
         expect(find.text(movedText), findsOneWidget);
         expect(find.text(inPlaceText), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text(l10n.dismiss));
+        await tester.pump();
+        expect(banner, findsNothing);
+      });
+
+      testWidgets('shows a whole save error, until dismissed: $locale',
+          (tester) async {
+        final text = l10n.configSaveFailed('$saveError');
+        expect(text, contains('$saveError'));
+
+        await pumpBanner(tester, locale);
+        saveErrorSource.value = saveError;
+        await tester.pump();
+
+        // Nguyên nhân nằm ở cuối câu, nên cắt bớt chữ là mất nó.
+        expect(
+            tester
+                .renderObject<RenderParagraph>(find.text(text))
+                .didExceedMaxLines,
+            isFalse);
         expect(tester.takeException(), isNull);
 
         await tester.tap(find.text(l10n.dismiss));
@@ -273,6 +314,90 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    const dockerStopped = DockerStatus(installed: true, running: false);
+    const updateFound = UpdateState(
+      info: UpdateInfo(currentVersion: '2.3.26', latestVersion: '2.3.27'),
+    );
+
+    // Regression test cho bug: lần lưu lỗi mà app không nói gì.
+    testWidgets('a save that fails while the app is open shows its error',
+        (tester) async {
+      config.writeAsStringSync('{}');
+      await pumpHome(tester, const Locale('en'));
+      expect(banner, findsNothing);
+
+      io.wrapTemp = (real) =>
+          ObservedFile(real, onWrite: (_, _) async => throw saveError);
+      // Như test symlink ở trên: lần lưu dùng `io` qua zone riêng.
+      IOOverrides.global = null;
+      await tester.runAsync(() => IOOverrides.runWithIOOverrides(
+          () => StorageService.addProject({'path': '/p/one'})
+              .then<void>((_) {}, onError: (_) {}),
+          io));
+      IOOverrides.global = io;
+      await tester.pump();
+
+      expect(find.textContaining('No space left on device'), findsOneWidget);
+    });
+
+    for (final locale in AppLocalizations.supportedLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      final update = find.text(l10n.updateAvailable('2.3.26', '2.3.27'));
+      final docker = find.text(l10n.dockerNotRunningBanner);
+      final dismissSaveError =
+          find.descendant(of: saveBanner, matching: find.text(l10n.dismiss));
+
+      testWidgets(
+          'a long save error hides the update and Docker banners until '
+          'dismissed: $locale', (tester) async {
+        config.writeAsStringSync('{}');
+        // Như khi `sh` in ra nhiều dòng lỗi.
+        final stderr = [
+          for (var i = 1; i <= 12; i++)
+            'sh: line $i: $folder/$configFileName.tmp: Operation not permitted',
+        ].join('\n');
+        saveErrorSource.value = FileSystemException(
+            'Cannot create a private file: $stderr',
+            '$folder/$configFileName.tmp');
+
+        await pumpHome(tester, locale,
+            docker: dockerStopped, update: updateFound);
+
+        expect(tester.getTopLeft(saveBanner), Offset.zero);
+        expect(banner, findsOneWidget);
+        expect(update, findsNothing);
+        expect(docker, findsNothing);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(dismissSaveError);
+        await tester.pump();
+
+        expect(saveBanner, findsNothing);
+        expect(update, findsOneWidget);
+        expect(docker, findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('an unreadable config hides a save error until dismissed',
+        (tester) async {
+      config.writeAsStringSync('{"projects": [],}');
+      saveErrorSource.value = saveError;
+
+      await pumpHome(tester, const Locale('en'));
+
+      expect(ownBanner, findsOneWidget);
+      expect(saveBanner, findsNothing);
+
+      await tester.tap(
+          find.descendant(of: ownBanner, matching: find.text('Dismiss')));
+      await tester.pump();
+
+      expect(ownBanner, findsNothing);
+      expect(saveBanner, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     // Regression test cho bug: đứng chung với banner Docker hoặc banner cập nhật
     // thì menu bên trái không còn đủ chiều cao, nên banner này hiện một mình.
     for (final locale in AppLocalizations.supportedLocales) {
@@ -287,15 +412,8 @@ void main() {
           config.writeAsStringSync(moved ? '{}' : '{"projects": [],}');
           if (moved) source.value = movedAside;
 
-          await pumpHome(
-            tester,
-            locale,
-            docker: const DockerStatus(installed: true, running: false),
-            update: const UpdateState(
-              info: UpdateInfo(
-                  currentVersion: '2.3.26', latestVersion: '2.3.27'),
-            ),
-          );
+          await pumpHome(tester, locale,
+              docker: dockerStopped, update: updateFound);
 
           expect(ownBanner, findsOneWidget);
           expect(update, findsNothing);

@@ -175,6 +175,9 @@ class ObservedFile extends Fake implements File {
   Future<Uint8List> readAsBytes() => _real.readAsBytes();
 
   @override
+  Uint8List readAsBytesSync() => _real.readAsBytesSync();
+
+  @override
   Future<File> writeAsString(String contents,
       {FileMode mode = FileMode.write,
       Encoding encoding = utf8,

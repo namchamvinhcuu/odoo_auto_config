@@ -76,6 +76,42 @@ void main() {
     addTearDown(StorageService.resetUnreadableConfig);
   });
 
+  // Regression test cho bug: ép kiểu ném lỗi, nên tạo PR và publish bị hỏng.
+  group('the default token', () {
+    for (final (name, accounts, defaultName, expected)
+        in <(String, Object, String?, String?)>[
+      ('an object', {'first': account('first')}, null, null),
+      ('a string', 'first', null, null),
+      ('a list without any account', ['first', 1], null, null),
+      (
+        'a mixed list, no default set',
+        ['x', account('first'), account('second')],
+        null,
+        'token-first',
+      ),
+      (
+        'a mixed list, with a default',
+        [account('first'), null, account('second')],
+        'second',
+        'token-second',
+      ),
+    ]) {
+      test('with gitAccounts as $name', () async {
+        await config.writeAsString(jsonEncode({
+          'settings': {
+            'gitAccounts': accounts,
+            'defaultGitAccount': defaultName,
+          },
+        }));
+
+        expect(
+            await IOOverrides.runWithIOOverrides(
+                StorageService.getDefaultGitToken, io),
+            expected);
+      });
+    }
+  });
+
   group('provider', () {
     late ProviderContainer container;
 

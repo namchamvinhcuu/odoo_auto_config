@@ -9,12 +9,29 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/redirect_config_io.dart';
+
+class _UnreadableFile extends ObservedFile {
+  _UnreadableFile(super.real);
+
+  @override
+  Uint8List readAsBytesSync() => throw const FileSystemException('denied');
+}
+
+/// Còn đó lúc kiểm tra, mất trước lúc đọc.
+class _VanishedFile extends ObservedFile {
+  _VanishedFile(super.real);
+
+  @override
+  Future<Uint8List> readAsBytes() async =>
+      throw PathNotFoundException(path, const OSError());
+}
 
 void main() {
   late Directory temp;
@@ -105,6 +122,184 @@ void main() {
         expect(changes, expected);
       });
     }
+
+    // Regression test cho bug: mọi thay đổi của cửa sổ khác trong vòng 1 giây sau
+    // một lần lưu của chính cửa sổ này đều bị bỏ qua, nên nó giữ dữ liệu cũ.
+    group('with saves of this window:', () {
+      late File config;
+
+      setUp(() => config = File(configPath)..writeAsStringSync('{}'));
+
+      void notify() => events.add(FileSystemCreateEvent(configPath, false));
+
+      Future<T> isolated<T>(Future<T> Function() body) =>
+          IOOverrides.runWithIOOverrides(body, io);
+
+      Future<void> save([String path = '/p/own']) =>
+          isolated(() => StorageService.addProject({'path': path}));
+
+      /// Lâu hơn 500 ms mà `StorageService` gom sự kiện.
+      Future<void> settle() =>
+          Future<void>.delayed(const Duration(milliseconds: 700));
+
+      Future<void> expectNextOwnSaveIsIgnored() async {
+        final before = changes;
+        await save('/p/next');
+        notify();
+        await settle();
+        expect(changes, before, reason: 'the next own save');
+      }
+
+      test('a change by another window 300 ms after one is reported once',
+          () async {
+        startWatcher();
+        await save();
+        notify();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        config.writeAsStringSync('{"other": 1}');
+        notify();
+        await settle();
+
+        expect(changes, 1);
+        await expectNextOwnSaveIsIgnored();
+      });
+
+      // Sự kiện tới sau lần lưu, như khi hệ điều hành gộp hoặc phát trễ: lúc đó
+      // file đã đúng bằng nội dung cửa sổ này vừa ghi.
+      for (final (name, change) in <(String, void Function())>[
+        ('changed', () => config.writeAsStringSync('{"other": 1}')),
+        ('removed', () => config.deleteSync()),
+      ]) {
+        for (final load in [false, true]) {
+          test(
+              'one made over a config that another window $name is reported'
+              '${load ? ', also after an ordinary load' : ''}', () async {
+            startWatcher();
+
+            change();
+            if (load) await isolated(StorageService.loadSettings);
+            await save();
+            notify();
+            await settle();
+
+            expect(changes, 1);
+            await expectNextOwnSaveIsIgnored();
+          });
+        }
+      }
+
+      // Regression test cho bug: file đã trở lại như cũ khi hết thời gian gom sự
+      // kiện nên không được báo, còn phần đã đọc giữa chừng thì hiện dữ liệu sai.
+      for (final (name, change, restore)
+          in <(String, void Function(), void Function())>[
+        (
+          'changed',
+          () => config.writeAsStringSync('{"other": 1}'),
+          () => config.writeAsStringSync('{}'),
+        ),
+        (
+          'moved away',
+          () => config.renameSync('$configPath.bak'),
+          () => File('$configPath.bak').renameSync(configPath),
+        ),
+        (
+          'moved away just before the read',
+          () => io.wrapConfig = _VanishedFile.new,
+          () => io.wrapConfig = null,
+        ),
+      ]) {
+        test('a config that was $name during a load, then restored, is reported',
+            () async {
+          startWatcher();
+
+          change();
+          await isolated(StorageService.loadSettings);
+          restore();
+          notify();
+          await settle();
+
+          expect(changes, 1);
+          await expectNextOwnSaveIsIgnored();
+        });
+      }
+
+      // Regression test cho bug: lần tải lại có thể đọc file trước khi lần lưu
+      // đang chạy thay nó, rồi sự kiện của lần lưu đó lại bị bỏ qua.
+      test('one still running when a change is reported is reported too',
+          () async {
+        final writing = Completer<void>();
+        final release = Completer<void>();
+        startWatcher();
+        config.writeAsStringSync('{"other": 1}');
+        notify();
+        io.wrapTemp = (real) => ObservedFile(real, onWrite: (_, _) async {
+              writing.complete();
+              await release.future;
+            });
+        final saving = save();
+        await writing.future;
+        await settle();
+        expect(changes, 1);
+
+        io.wrapTemp = null;
+        release.complete();
+        await saving;
+        notify();
+        await settle();
+
+        expect(changes, 2);
+        await expectNextOwnSaveIsIgnored();
+      });
+
+      test('one that failed is no longer running', () async {
+        const error = FileSystemException('disk full');
+        startWatcher();
+        io.wrapTemp =
+            (real) => ObservedFile(real, onWrite: (_, _) async => throw error);
+        await expectLater(save(), throwsA(same(error)));
+        io.wrapTemp = null;
+
+        config.writeAsStringSync('{"other": 1}');
+        notify();
+        await settle();
+
+        expect(changes, 1);
+        await expectNextOwnSaveIsIgnored();
+      });
+
+      test('one after a load of the known content is ignored', () async {
+        startWatcher();
+        await isolated(StorageService.loadSettings);
+
+        await expectNextOwnSaveIsIgnored();
+      });
+
+      test('one made before the watcher starts does not count', () async {
+        config.writeAsStringSync('{"unseen": 1}');
+        await save();
+        startWatcher();
+
+        await expectNextOwnSaveIsIgnored();
+      });
+
+      test('the one that creates the config is ignored', () async {
+        config.deleteSync();
+        startWatcher();
+
+        await expectNextOwnSaveIsIgnored();
+      });
+
+      test('a config that cannot be read is reported', () async {
+        io.wrapConfig = _UnreadableFile.new;
+        startWatcher();
+
+        notify();
+        await settle();
+
+        expect(changes, 1);
+      });
+    });
   });
 
   // Ghi bằng tiến trình khác qua `sh`.
@@ -178,8 +373,6 @@ void main() {
       await settle();
       expect(changes, 0);
 
-      // Hết 1 giây bỏ qua sau lần lưu của chính app.
-      await settle();
       await otherProcess(r'''printf '{}' > "$1"''');
       await until(() => changes > 0);
     });

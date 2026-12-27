@@ -23,6 +23,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/empty_other_projects.dart';
+
 /// Chạy 1 lệnh git trong [cwd], fail test nếu exitCode != 0.
 Future<void> _git(List<String> args, String cwd) async {
   final r = await Process.run('git', args, workingDirectory: cwd);
@@ -97,7 +99,7 @@ void main() {
 
     final container = ProviderContainer();
     addTearDown(container.dispose);
-    await container.read(otherProjectsProvider.future);
+    await buildEmptyOtherProjects(container);
     final notifier = container.read(otherProjectsProvider.notifier);
 
     // Seed state có behindCount[path]=2 (badge hiển thị "behind 2") một cách
@@ -133,7 +135,7 @@ void main() {
 
     final container = ProviderContainer();
     addTearDown(container.dispose);
-    await container.read(otherProjectsProvider.future);
+    await buildEmptyOtherProjects(container);
     final notifier = container.read(otherProjectsProvider.notifier);
 
     // Seed behindCount stale cho CẢ HAI path (tuần tự) → state = {A:1, B:3}.

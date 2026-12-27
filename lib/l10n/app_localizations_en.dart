@@ -94,6 +94,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String configSaveFailed(String error) {
+    return 'Your last change was not saved to the config file, although the app may still show it. Fix the cause, then make the change again. $error';
+  }
+
+  @override
   String get userManual => 'User Manual';
 
   @override

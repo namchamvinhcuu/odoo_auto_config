@@ -94,6 +94,11 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String configSaveFailed(String error) {
+    return 'Thay đổi vừa rồi chưa được lưu vào file cấu hình, dù app có thể vẫn đang hiện nó. Hãy xử lý nguyên nhân rồi thực hiện lại thay đổi. $error';
+  }
+
+  @override
   String get userManual => 'Hướng dẫn sử dụng';
 
   @override

@@ -28,6 +28,7 @@
   "dismiss": "Bỏ qua",
   "configUnreadableInPlace": "App không đọc được file cấu hình nên chưa hiện dự án và cài đặt của bạn. Dữ liệu vẫn còn trong {path}. Hãy sửa file đó (JSON hợp lệ, UTF-8, đúng cấu trúc gốc), app sẽ tự tải lại. Nếu bạn thay đổi gì trong app trước khi sửa, file sẽ được đổi tên thành bản .corrupt.",
   "configUnreadableMovedAside": "App không đọc được file cấu hình nên đã tạo file mới. Dữ liệu cũ nằm trong {path}. Để khôi phục: mở thư mục, sửa file đó (JSON hợp lệ, UTF-8, đúng cấu trúc gốc), đóng hết cửa sổ app, xóa file {name} mới, rồi đổi tên file đã sửa thành {name}. Những thay đổi từ lúc đó sẽ mất. File cũ chứa token và mật khẩu, hãy xóa nếu không cần nữa.",
+  "configSaveFailed": "Thay đổi vừa rồi chưa được lưu vào file cấu hình, dù app có thể vẫn đang hiện nó. Hãy xử lý nguyên nhân rồi thực hiện lại thay đổi. {error}",
   "userManual": "Hướng dẫn sử dụng",
   "updateDownloadFailed": "Tải bản cập nhật thất bại. Vui lòng thử lại.",
   "updateInstallFailed": "Cài đặt bản cập nhật thất bại. Vui lòng thử lại.",

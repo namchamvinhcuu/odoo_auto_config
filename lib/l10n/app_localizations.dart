@@ -256,6 +256,12 @@ abstract class AppLocalizations {
   /// **'The app could not read its config file and started a new one. Your old data is in {path}. To get it back: open the folder, fix that file (valid JSON, UTF-8, original structure), close every app window, delete the new {name}, then rename the fixed file to {name}. Changes made since then are lost. The old file contains tokens and passwords, so delete it if you do not need it.'**
   String configUnreadableMovedAside(String path, String name);
 
+  /// No description provided for @configSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your last change was not saved to the config file, although the app may still show it. Fix the cause, then make the change again. {error}'**
+  String configSaveFailed(String error);
+
   /// No description provided for @userManual.
   ///
   /// In en, this message translates to:

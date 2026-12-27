@@ -93,6 +93,11 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String configSaveFailed(String error) {
+    return '마지막 변경 사항이 설정 파일에 저장되지 않았습니다. 앱 화면에는 아직 표시될 수 있습니다. 원인을 해결한 후 다시 변경하세요. $error';
+  }
+
+  @override
   String get userManual => '사용 설명서';
 
   @override

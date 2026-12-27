@@ -34,6 +34,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/models/workspace_info.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 
+import 'support/empty_other_projects.dart';
+
 /// Dựng list WorkspaceInfo với path fixture (không cần tồn tại trên đĩa —
 /// notifier bên dưới override hẳn `loadBranchStatus` nên không chạm
 /// filesystem/git thật cho các path này).
@@ -49,10 +51,7 @@ List<WorkspaceInfo> _workspacesFor(List<String> paths) => [
     ];
 
 /// Notifier con override `loadBranchStatus`: ghi nhận lời gọi cho các path
-/// trong [trackedPaths] (bỏ qua path lạ — build() thật của lớp cha vẫn tự
-/// schedule 1 lần `loadBranches` nền đọc workspace THẬT từ StorageService của
-/// máy đang chạy test; lọc theo [trackedPaths] để lần chạy nền đó không làm
-/// nhiễu số đếm của chính test), và THROW cho đúng [throwingPath].
+/// trong [trackedPaths] (bỏ qua path lạ), và THROW cho đúng [throwingPath].
 class _ThrowingOnOnePathNotifier extends OtherProjectsNotifier {
   _ThrowingOnOnePathNotifier({
     required this.trackedPaths,
@@ -110,9 +109,9 @@ void main() {
       otherProjectsProvider.overrideWith(() => notifier),
     ]);
     addTearDown(container.dispose);
-    // Trigger build() (đọc StorageService thật, read-only) rồi lấy đúng
-    // instance notifier đã override ở trên.
-    await container.read(otherProjectsProvider.future);
+    // Trigger build() trên config rỗng rồi lấy đúng instance notifier đã
+    // override ở trên.
+    await buildEmptyOtherProjects(container);
 
     // Act: gọi thẳng loadBranches với list N path, 1 trong đó sẽ throw.
     // Với bug cũ (exception văng khỏi for-loop batch-tuần-tự), các path đứng
@@ -150,7 +149,7 @@ void main() {
       otherProjectsProvider.overrideWith(() => notifier),
     ]);
     addTearDown(container.dispose);
-    await container.read(otherProjectsProvider.future);
+    await buildEmptyOtherProjects(container);
 
     // Act
     final stopwatch = Stopwatch()..start();

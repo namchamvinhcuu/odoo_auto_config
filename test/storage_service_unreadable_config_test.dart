@@ -227,6 +227,31 @@ void main() {
     });
   });
 
+  // Regression test cho bug: lần đọc lại lỗi thì config được coi như rỗng, và lần
+  // lưu đó thay cả file bằng một config gần như trống.
+  test('a save fails when the retry after a partial read cannot read the file',
+      () async {
+    const error = FileSystemException('read refused');
+    const content = '{"projects":  [{"path": "/p/old"}], "unknownKey": 42}\n';
+    await config.writeAsString(content);
+    // Chỉ hai lần đọc đầu bị hỏng, để lần lưu sai không bị chặn ở bước sau.
+    var reads = 0;
+    io.wrapConfig = (real) => _ReadHook(
+        real,
+        (_, content) async => switch (++reads) {
+              1 => content.substring(0, 10),
+              2 => throw error,
+              _ => content,
+            });
+
+    await expectLater(save(), throwsA(same(error)));
+
+    expect(reads, 2);
+    expect(await config.readAsString(), content);
+    expect(copies(), isEmpty);
+    expect(seen, isEmpty);
+  });
+
   _rejected.forEach((name, bytes) {
     group('a config with $name', () {
       setUp(() => config.writeAsBytes(bytes));

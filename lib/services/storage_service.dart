@@ -7,6 +7,17 @@ import 'package:path/path.dart' as p;
 /// [path] is the config itself, or the copy a save made of it ([movedAside]).
 typedef UnreadableConfig = ({String path, bool movedAside});
 
+/// Result of [StorageService.patchEntry]. Only [patched] changed the file.
+enum PatchResult {
+  patched,
+
+  /// The entry is no longer in the file: another window removed it.
+  missing,
+
+  /// Another entry already has the new key.
+  conflict,
+}
+
 class StorageService {
   static const _configFileName = 'odoo_auto_config.json';
 
@@ -14,14 +25,29 @@ class StorageService {
 
   static StreamSubscription<FileSystemEvent>? _configWatcher;
   static Timer? _debounceTimer;
-  static DateTime _lastWriteTime = DateTime(0);
+
+  /// The config as this window knows it: its last own write, or the content at
+  /// the last [startConfigWatcher] callback or start. Ordinary loads must not
+  /// change it: they refresh one provider, not the whole window.
+  static List<int>? _knownContent;
+
+  /// A load or save read something other than [_knownContent]. Part of the window
+  /// may show it, so the next event must reload even if the file is back to
+  /// [_knownContent] by then.
+  static bool _sawOtherContent = false;
+
+  /// Saves queued or running.
+  static int _pendingSaves = 0;
 
   /// Start watching the config file for changes from other instances.
-  /// [onChange] is called (debounced 500ms) when another instance modifies the file.
+  /// [onChange] is called (debounced 500ms) when the file holds something this
+  /// window did not write itself, or cannot be read.
   static void startConfigWatcher(void Function() onChange) {
     stopConfigWatcher();
     final dir = Directory(_configDir);
     if (!dir.existsSync()) return;
+    _knownContent = _readContentSync();
+    _sawOtherContent = false;
     // A save renames a temp file onto the config: macOS reports that as a
     // create, other platforms as a move. Older versions modify it in place.
     _configWatcher = dir.watch().listen((event) {
@@ -29,14 +55,30 @@ class StorageService {
       final changed =
           event is FileSystemMoveEvent ? event.destination : event.path;
       if (changed == null || p.basename(changed) != _configFileName) return;
-      // Ignore self-writes (within 1 second of our last write)
-      if (DateTime.now().difference(_lastWriteTime).inMilliseconds < 1000) {
-        return;
-      }
       // Debounce: wait 500ms for rapid writes to settle
       _debounceTimer?.cancel();
-      _debounceTimer = Timer(const Duration(milliseconds: 500), onChange);
+      _debounceTimer = Timer(const Duration(milliseconds: 500), () {
+        final content = _readContentSync();
+        if (content != null &&
+            !_sawOtherContent &&
+            listEquals(content, _knownContent)) {
+          return; // our own save
+        }
+        _knownContent = content;
+        // The loads that follow may read the file before a running save replaces
+        // it: then load once more after that save.
+        _sawOtherContent = _pendingSaves > 0;
+        onChange();
+      });
     });
+  }
+
+  static List<int>? _readContentSync() {
+    try {
+      return File(_configPath).readAsBytesSync();
+    } on FileSystemException {
+      return null;
+    }
   }
 
   /// Stop watching the config file.
@@ -65,16 +107,30 @@ class StorageService {
   static Future<void> _lock = Future.value();
   static const _lockTimeout = Duration(seconds: 10);
 
-  static Future<T> _synchronized<T>(Future<T> Function() fn) {
+  /// Why the last save failed, for the UI: most callers do not wait for their
+  /// save. The next save that succeeds clears it.
+  static final ValueNotifier<Object?> lastSaveError = ValueNotifier(null);
+
+  /// A failure to read, lock or write is also put in [lastSaveError] unless
+  /// [report] is false. An error thrown by a caller's own check is not.
+  static Future<T> _synchronized<T>(Future<T> Function() fn,
+      {bool report = true}) {
     final prev = _lock;
     final completer = Completer<T>();
     _lock = completer.future.then((_) {}, onError: (_) {});
+    _pendingSaves++;
     () async {
       await prev;
       try {
         completer.complete(await _withFileLock(fn));
       } catch (e, s) {
+        if (report && e is IOException) {
+          debugPrint('[StorageService] save failed: $e');
+          lastSaveError.value = e;
+        }
         completer.completeError(e, s);
+      } finally {
+        _pendingSaves--;
       }
     }();
     return completer.future;
@@ -174,17 +230,25 @@ class StorageService {
   static Future<Map<String, dynamic>> _readConfig() async {
     final before = unreadableConfig.value;
     final file = File(_configPath);
-    if (!await file.exists()) return _readable({});
+    Future<List<int>> read() async {
+      final bytes = await _retryOnWindows(file.readAsBytes);
+      if (!listEquals(bytes, _knownContent)) _sawOtherContent = true;
+      return bytes;
+    }
+
+    if (!await file.exists()) return _missingConfig();
     try {
-      return _readable(_decode(await _retryOnWindows(file.readAsBytes)));
+      return _readable(_decode(await read()));
     } on PathNotFoundException {
-      return _readable({}); // a save moved it aside after the check above
+      return _missingConfig(); // a save moved it aside after the check above
     } on FormatException {
       // Another instance may be writing the file concurrently, causing a
       // partial/corrupt read.  Wait briefly and retry once.
       await Future.delayed(const Duration(milliseconds: 100));
       try {
-        return _readable(_decode(await file.readAsBytes()));
+        return _readable(_decode(await read()));
+      } on PathNotFoundException {
+        return _missingConfig();
       } on FormatException {
         // Loads do not take the lock: a save may have moved the file aside since
         // it was read, and that newer report must stay.
@@ -192,10 +256,15 @@ class StorageService {
           unreadableConfig.value = (path: file.path, movedAside: false);
         }
         return {};
-      } catch (_) {
-        return {};
       }
+      // Any other error is thrown: taken for an empty config, the save that
+      // follows would wipe the file.
     }
+  }
+
+  static Map<String, dynamic> _missingConfig() {
+    if (_knownContent != null) _sawOtherContent = true;
+    return _readable({});
   }
 
   /// The config is fine again, for example after a manual fix. A copy that was
@@ -222,17 +291,14 @@ class StorageService {
       target = await file.resolveSymbolicLinks();
     }
     final temp = File('$target.tmp');
+    final content = const JsonEncoder.withIndent('  ').convert(config);
     try {
       await createPrivateFile(temp.path);
-      await temp.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(config),
-        flush: true,
-      );
+      await temp.writeAsString(content, flush: true);
       await _keepUnreadable(File(target));
-      await _retryOnWindows(() {
-        _lastWriteTime = DateTime.now(); // Mark self-write to ignore in watcher
-        return temp.rename(target);
-      });
+      await _retryOnWindows(() => temp.rename(target));
+      _knownContent = utf8.encode(content);
+      lastSaveError.value = null;
     } catch (_) {
       try {
         await temp.delete();
@@ -307,11 +373,10 @@ class StorageService {
       // Usually nothing to do: then do not take the lock at every launch.
       if (!await _isExposed(file) && !_hasOldToken(await _readConfig())) return;
       await _synchronized(() async {
-        _lastWriteTime = DateTime.now(); // chmod also triggers the watcher
         await _restrictToOwner(file);
         final config = await _readConfig();
         if (_hasOldToken(config)) await _writeConfig(config);
-      });
+      }, report: false);
     } catch (e) {
       debugPrint('[StorageService] cannot secure the existing config: $e');
     }
@@ -342,6 +407,31 @@ class StorageService {
       debugPrint('[StorageService] cannot restrict ${file.path}: $e');
     }
   }
+
+  /// Changes only the keys in [changes] of one entry, on the entry as it is in
+  /// the file: the copy a window holds may be older than what another window
+  /// saved. Keys the app does not know are kept.
+  ///
+  /// [key] is the entry's `id` in `profiles`, its `path` in the other sections,
+  /// and may itself be in [changes].
+  static Future<PatchResult> patchEntry(
+          String section, String key, Map<String, dynamic> changes) =>
+      _synchronized(() async {
+        final config = await _readConfig();
+        final keyField = section == 'profiles' ? 'id' : 'path';
+        final entries = (config[section] as List<dynamic>?)
+                ?.cast<Map<String, dynamic>>() ??
+            [];
+        final entry = entries.where((e) => e[keyField] == key).firstOrNull;
+        if (entry == null) return PatchResult.missing;
+        final newKey = changes[keyField] ?? key;
+        if (newKey != key && entries.any((e) => e[keyField] == newKey)) {
+          return PatchResult.conflict;
+        }
+        entry.addAll(changes);
+        await _writeConfig(config);
+        return PatchResult.patched;
+      });
 
   // ── Registered Venvs ──
 
@@ -510,10 +600,8 @@ class StorageService {
   /// Returns null if no account or no token configured.
   static Future<String?> getDefaultGitToken() async {
     final settings = await loadSettings();
-    final accounts = (settings['gitAccounts'] as List?)
-            ?.map((e) => Map<String, dynamic>.from(e as Map))
-            .toList() ??
-        [];
+    final saved = settings['gitAccounts'];
+    final accounts = saved is List ? saved.whereType<Map>().toList() : <Map>[];
     if (accounts.isEmpty) return null;
     final defaultName = (settings['defaultGitAccount'] ?? '').toString();
     final account = defaultName.isNotEmpty
