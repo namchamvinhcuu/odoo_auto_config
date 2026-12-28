@@ -61,8 +61,7 @@ class VenvService {
         pythonVersion = match?.group(1) ?? '';
       }
 
-      final pipExe = PlatformService.venvPip(venvPath);
-      final pipResult = await CommandRunner.run(pipExe, ['--version']);
+      final pipResult = await pip(venvPath, ['--version']);
       if (pipResult.isSuccess) {
         final match = RegExp(r'pip (\S+)').firstMatch(pipResult.stdout);
         pipVersion = match?.group(1) ?? '';
@@ -145,6 +144,17 @@ class VenvService {
     return null;
   }
 
+  /// Runs pip in the venv at [venvPath]. Not `bin/pip`: in a copied or renamed
+  /// project that one still starts the Python of the original.
+  ///
+  /// `-I`: `-m` alone also looks for modules in the working directory, where a
+  /// `json.py` of the project would break pip.
+  static Future<CommandResult> pip(String venvPath, List<String> args,
+          {String? workingDirectory}) =>
+      CommandRunner.run(
+          PlatformService.venvPython(venvPath), ['-I', '-m', 'pip', ...args],
+          workingDirectory: workingDirectory);
+
   Future<bool> validateVenv(String venvPath) async {
     final pythonPath = PlatformService.venvPython(venvPath);
     return File(pythonPath).exists();
@@ -154,15 +164,15 @@ class VenvService {
     String venvPath,
     String requirementsFile,
   ) async {
-    final pip = PlatformService.venvPip(venvPath);
-    return CommandRunner.run(pip, ['install', '-r', requirementsFile]);
+    // Pip resolves `-e ./lib` in the file from its working directory.
+    return pip(venvPath, ['install', '-r', requirementsFile],
+        workingDirectory: p.dirname(requirementsFile));
   }
 
   Future<CommandResult> installPackage(
     String venvPath,
     String packageName,
   ) async {
-    final pip = PlatformService.venvPip(venvPath);
-    return CommandRunner.run(pip, ['install', packageName]);
+    return pip(venvPath, ['install', packageName]);
   }
 }

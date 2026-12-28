@@ -1206,6 +1206,22 @@ class AppLocalizationsKo extends AppLocalizations {
   String get startDockerDesktop => 'Docker 시작';
 
   @override
+  String dockerStartDenied(String command) {
+    return 'Docker가 실행 중이지만 현재 사용자에게 사용 권한이 없습니다. 터미널에서 다음 명령을 실행한 뒤 로그아웃하고 다시 로그인하세요: $command';
+  }
+
+  @override
+  String dockerStartFailed(String error) {
+    return 'Docker를 시작할 수 없습니다: $error';
+  }
+
+  @override
+  String get dockerStartNoAnswer => 'Docker를 시작했지만 아직 응답이 없습니다. 잠시 후 다시 확인하세요.';
+
+  @override
+  String get envCheckFailed => '확인에 실패하여 설치된 항목을 알 수 없습니다';
+
+  @override
   String get starting => '시작 중...';
 
   @override

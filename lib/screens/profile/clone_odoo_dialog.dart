@@ -138,7 +138,7 @@ class _CloneOdooDialogState extends State<CloneOdooDialog> {
       final stderrLines = <String>[];
 
       // git clone progress goes to stderr
-      final stderrDone = process.stderr.transform(utf8.decoder).listen((data) {
+      final stderrDone = process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((data) {
         if (!mounted) return;
         for (final line in data.split('\n')) {
           final trimmed = line.trim();
@@ -150,7 +150,7 @@ class _CloneOdooDialogState extends State<CloneOdooDialog> {
         }
       }).asFuture();
 
-      final stdoutDone = process.stdout.transform(utf8.decoder).listen((data) {
+      final stdoutDone = process.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen((data) {
         if (!mounted) return;
         for (final line in data.split('\n')) {
           final cleaned = CommandRunner.cleanLine(line);

@@ -1,8 +1,7 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
-import 'package:odoo_auto_config/services/platform_service.dart';
+import 'package:odoo_auto_config/services/venv_service.dart';
 
 class PipInstallDialog extends StatefulWidget {
   final String venvPath;
@@ -37,23 +36,19 @@ class _PipInstallDialogState extends State<PipInstallDialog> {
     });
     context.setDialogRunning(true);
 
-    final pip = PlatformService.venvPip(widget.venvPath);
-    final args = input.split(RegExp(r'\s+'));
-    final result =
-        await Process.run(pip, ['install', ...args], runInShell: true);
+    final result = await VenvService.pip(
+        widget.venvPath, ['install', ...input.split(RegExp(r'\s+'))]);
 
     if (!mounted) return;
 
     setState(() {
-      final stdout = result.stdout.toString().trim();
-      final stderr = result.stderr.toString().trim();
-      if (result.exitCode == 0) {
-        if (stdout.isNotEmpty) _logs.addAll(stdout.split('\n'));
+      if (result.isSuccess) {
+        if (result.stdout.isNotEmpty) _logs.addAll(result.stdout.split('\n'));
         _logs.add('');
         _logs.add('[+] Packages installed successfully!');
       } else {
         _logs.add('[ERROR] Installation failed');
-        if (stderr.isNotEmpty) _logs.addAll(stderr.split('\n'));
+        if (result.stderr.isNotEmpty) _logs.addAll(result.stderr.split('\n'));
       }
       _installing = false;
       _controller.clear();

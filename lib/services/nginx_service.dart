@@ -6,6 +6,7 @@ import 'package:odoo_auto_config/models/command_result.dart';
 import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:odoo_auto_config/templates/nginx_templates.dart';
 import 'command_runner.dart';
+import 'installer.dart';
 import 'new_folder.dart';
 import 'nginx_conf.dart';
 import 'platform_service.dart';
@@ -85,63 +86,21 @@ class NginxService {
   }
 
   static Future<int> installMkcert(void Function(String line) onOutput) async {
-    final cmd = mkcertInstallCommand();
-    onOutput('[+] Running: ${cmd.description}');
-    onOutput('');
+    final exitCode = await runInstaller(mkcertInstallCommand(), onOutput,
+        done: 'mkcert installed successfully!');
+    if (exitCode != 0) return exitCode;
 
-    try {
-      final process = await Process.start(
-        cmd.executable,
-        cmd.args,
-        runInShell: true,
-      );
-
-      String lastLine = '';
-      final stdoutDone = process.stdout
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder && lastLine == cleaned) continue;
-          lastLine = cleaned;
-          onOutput(cleaned);
-        }
-      }).asFuture();
-
-      final stderrDone = process.stderr
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder && lastLine == cleaned) continue;
-          lastLine = cleaned;
-          onOutput('[WARN] $cleaned');
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
-
-      if (exitCode == 0) {
-        onOutput('');
-        onOutput('[+] mkcert installed successfully!');
-        // Install CA
-        onOutput('[+] Installing local CA...');
-        final mkcert = await PlatformService.mkcertPath;
-        await CommandRunner.run(mkcert, ['-install']);
-        onOutput('[+] Done!');
-      } else {
-        onOutput('');
-        onOutput('[ERROR] Installation failed with exit code $exitCode');
-      }
-
-      return exitCode;
-    } catch (e) {
-      onOutput('[ERROR] $e');
-      return -1;
+    onOutput('[+] Installing local CA...');
+    final result =
+        await CommandRunner.run(await PlatformService.mkcertPath, ['-install']);
+    if (!result.isSuccess) {
+      onOutput(result.stderr);
+      onOutput('[ERROR] The local CA is not installed: browsers will not trust '
+          'the certificates. Run `mkcert -install` in a terminal.');
+      return result.exitCode;
     }
+    onOutput('[+] Done!');
+    return 0;
   }
 
   static Future<String> initProject({

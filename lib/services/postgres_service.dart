@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'command_runner.dart';
+import 'installer.dart';
 import 'new_folder.dart';
 import 'odoo_conf_service.dart';
 import 'platform_service.dart';
@@ -916,68 +917,16 @@ class PostgresService {
   }
 
   static Future<int> install(void Function(String line) onOutput, {int? version}) async {
-    final cmd = await installCommand(version: version);
-    onOutput('[+] Running: ${cmd.description}');
-    onOutput('');
-
-    try {
-      final process = await Process.start(
-        cmd.executable,
-        cmd.args,
-        runInShell: true,
-      );
-
-      String lastLine = '';
-      final stdoutDone =
-          process.stdout.transform(utf8.decoder).listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder &&
-              lastLine == cleaned) {
-            continue;
-          }
-          lastLine = cleaned;
-          onOutput(cleaned);
-        }
-      }).asFuture();
-
-      final stderrDone =
-          process.stderr.transform(utf8.decoder).listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder &&
-              lastLine == cleaned) {
-            continue;
-          }
-          lastLine = cleaned;
-          onOutput('[WARN] $cleaned');
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
-
-      if (exitCode == 0) {
-        onOutput('');
-        onOutput('[+] PostgreSQL client tools installed successfully!');
-        if (PlatformService.isWindows) {
-          onOutput('');
-          onOutput('[+] Note: This also installs PostgreSQL server.');
-          onOutput('[+] If you only need client tools (for Docker), you can stop the local server:');
-          onOutput('[+]   sc stop postgresql-x64-17');
-          onOutput('[+]   sc config postgresql-x64-17 start=demand');
-        }
-      } else {
-        onOutput('');
-        onOutput('[ERROR] Installation failed with exit code $exitCode');
-      }
-
-      return exitCode;
-    } catch (e) {
-      onOutput('[ERROR] $e');
-      return -1;
+    final exitCode = await runInstaller(
+        await installCommand(version: version), onOutput,
+        done: 'PostgreSQL client tools installed successfully!');
+    if (exitCode == 0 && PlatformService.isWindows) {
+      onOutput('');
+      onOutput('[+] Note: This also installs PostgreSQL server.');
+      onOutput('[+] If you only need client tools (for Docker), you can stop the local server:');
+      onOutput('[+]   sc stop postgresql-x64-17');
+      onOutput('[+]   sc config postgresql-x64-17 start=demand');
     }
+    return exitCode;
   }
 }

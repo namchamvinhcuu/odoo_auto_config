@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:odoo_auto_config/models/command_result.dart';
 
@@ -29,6 +30,13 @@ class CommandRunner {
     if (cleaned.isEmpty) return null;
     return line;
   }
+
+  /// Off Windows [systemEncoding] is strict UTF-8: one other byte in the output
+  /// would turn a command that worked into a failure.
+  static final Encoding _encoding = Platform.isWindows
+      ? systemEncoding
+      : const Utf8Codec(allowMalformed: true);
+
   static Future<CommandResult> run(
     String executable,
     List<String> args, {
@@ -41,6 +49,8 @@ class CommandRunner {
         args,
         workingDirectory: workingDirectory,
         runInShell: true,
+        stdoutEncoding: _encoding,
+        stderrEncoding: _encoding,
       );
       return CommandResult(
         exitCode: result.exitCode,

@@ -1231,6 +1231,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startDockerDesktop => 'Start Docker';
 
   @override
+  String dockerStartDenied(String command) {
+    return 'Docker is running, but your user may not use it. Run this in a terminal, then log out and in again: $command';
+  }
+
+  @override
+  String dockerStartFailed(String error) {
+    return 'Docker could not be started: $error';
+  }
+
+  @override
+  String get dockerStartNoAnswer =>
+      'Docker was started but does not answer yet. Check again in a moment.';
+
+  @override
+  String get envCheckFailed =>
+      'The check failed, so it is unknown what is installed';
+
+  @override
   String get starting => 'Starting...';
 
   @override

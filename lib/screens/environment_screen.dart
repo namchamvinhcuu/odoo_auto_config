@@ -6,7 +6,9 @@ import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/providers/environment_provider.dart';
 import 'package:odoo_auto_config/services/git_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
+import 'package:odoo_auto_config/widgets/docker_start.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
+import 'package:odoo_auto_config/widgets/status_card.dart';
 import 'package:odoo_auto_config/widgets/vscode_install_dialog.dart';
 import 'home_screen.dart';
 
@@ -68,6 +70,22 @@ class EnvironmentScreen extends ConsumerWidget {
           const SizedBox(height: AppSpacing.xxl),
           if (env.loading)
             const Expanded(child: Center(child: CircularProgressIndicator()))
+          else if (env.checkError.isNotEmpty)
+            Expanded(
+              child: ListView(
+                children: [
+                  StatusCard(
+                    title: context.l10n.envCheckFailed,
+                    subtitle: env.checkError,
+                    status: StatusType.error,
+                  ),
+                  if (env.autoLog.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.lg),
+                    LogOutput(lines: env.autoLog, height: AppDialog.logHeightXl),
+                  ],
+                ],
+              ),
+            )
           else
             Expanded(
               child: ListView(
@@ -125,7 +143,9 @@ class EnvironmentScreen extends ConsumerWidget {
             : null,
         required_: true,
         onAction: env.dockerInstalled == true && env.dockerRunning != true
-            ? notifier.startDocker
+            ? env.startingDocker
+                ? null
+                : () => startDockerAndReport(context, notifier.startDocker)
             : () => HomeScreen.navigateToSettings(settingsTab: 1),
         actionLabel: env.dockerInstalled == true && env.dockerRunning != true
             ? context.l10n.startDockerDesktop
@@ -355,7 +375,7 @@ class _EnvItem {
   final String? customLabel;
   final ({String label, bool ok})? extraChip;
   final bool required_;
-  final VoidCallback onAction;
+  final VoidCallback? onAction;
   final String? actionLabel;
   final IconData? actionIcon;
 
@@ -403,6 +423,7 @@ class _InstallDialogState extends State<_InstallDialog> {
       _installing = true;
       _logLines.clear();
     });
+    context.setDialogRunning(true);
     final exitCode = await widget.install((line) {
       if (mounted) setState(() => _logLines.add(line));
     });
@@ -411,6 +432,7 @@ class _InstallDialogState extends State<_InstallDialog> {
         _installing = false;
         _installed = exitCode == 0;
       });
+      context.setDialogRunning(false);
       if (exitCode == 0) widget.onInstalled();
     }
   }

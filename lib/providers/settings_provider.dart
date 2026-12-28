@@ -168,18 +168,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
     }
   }
 
-  Future<void> startDocker() async {
+  Future<DockerStart> startDocker() async {
     state = state.copyWith(startingDocker: true);
-    try {
-      await DockerInstallService.startDaemon();
-      // Wait for daemon to become ready (retry up to 30s)
-      for (var i = 0; i < 15; i++) {
-        await Future.delayed(const Duration(seconds: 2));
-        if (await DockerInstallService.isRunning()) break;
-      }
-    } catch (_) {}
+    final result = await DockerInstallService.start();
     state = state.copyWith(startingDocker: false);
     await scanEnvironment();
+    return result;
   }
 
   void addPythonResult(PythonInfo info) {

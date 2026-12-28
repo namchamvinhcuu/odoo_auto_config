@@ -1,7 +1,6 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'command_runner.dart';
+import 'installer.dart';
 import 'platform_service.dart';
 
 class GitService {
@@ -172,13 +171,18 @@ class GitService {
 
   static Future<int> _runInstaller(void Function(String line) onOutput) async {
     final cmd = installCommand();
-    onOutput('[+] Running: ${cmd.description}');
-    onOutput('');
 
     if (PlatformService.isMacOS) {
+      onOutput('[+] Running: ${cmd.description}');
+      onOutput('');
       // xcode-select --install opens a system dialog
       try {
-        await Process.run(cmd.executable, cmd.args, runInShell: true);
+        final result =
+            await Process.run(cmd.executable, cmd.args, runInShell: true);
+        if (result.exitCode != 0) {
+          onOutput('[ERROR] ${(result.stderr as String).trim()}');
+          return result.exitCode;
+        }
         onOutput('[+] Xcode Command Line Tools installer opened.');
         onOutput(
             '[+] Please complete the installation dialog, then check again.');
@@ -189,57 +193,11 @@ class GitService {
       }
     }
 
-    try {
-      final process = await Process.start(
-        cmd.executable,
-        cmd.args,
-        runInShell: true,
-      );
-
-      String lastLine = '';
-      final stdoutDone = process.stdout.transform(utf8.decoder).listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder &&
-              lastLine == cleaned) {
-            continue;
-          }
-          lastLine = cleaned;
-          onOutput(cleaned);
-        }
-      }).asFuture();
-
-      final stderrDone = process.stderr.transform(utf8.decoder).listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder &&
-              lastLine == cleaned) {
-            continue;
-          }
-          lastLine = cleaned;
-          onOutput('[WARN] $cleaned');
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
-
-      if (exitCode == 0) {
-        onOutput('');
-        onOutput('[+] Git installed successfully!');
-        if (PlatformService.isWindows) {
-          onOutput('[+] Please restart the app for Git to be detected.');
-        }
-      } else {
-        onOutput('');
-        onOutput('[ERROR] Installation failed with exit code $exitCode');
-      }
-      return exitCode;
-    } catch (e) {
-      onOutput('[ERROR] $e');
-      return -1;
+    final exitCode = await runInstaller(cmd, onOutput,
+        done: 'Git installed successfully!');
+    if (exitCode == 0 && PlatformService.isWindows) {
+      onOutput('[+] Please restart the app for Git to be detected.');
     }
+    return exitCode;
   }
 }

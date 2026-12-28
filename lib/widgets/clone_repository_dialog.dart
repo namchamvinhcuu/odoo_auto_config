@@ -209,7 +209,7 @@ class _CloneRepositoryDialogState extends State<CloneRepositoryDialog> {
       final process = await startGitInCurrentDir(args, executable: git);
       final stderrLines = <String>[];
 
-      final stdoutDone = process.stdout.transform(utf8.decoder).listen((data) {
+      final stdoutDone = process.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen((data) {
         for (final rawLine in data.split('\n')) {
           final cleaned = CommandRunner.cleanLine(rawLine);
           if (cleaned != null && mounted) {
@@ -218,7 +218,7 @@ class _CloneRepositoryDialogState extends State<CloneRepositoryDialog> {
         }
       }).asFuture();
 
-      final stderrDone = process.stderr.transform(utf8.decoder).listen((data) {
+      final stderrDone = process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((data) {
         for (final rawLine in data.split('\n')) {
           final trimmed = rawLine.trim();
           if (trimmed.isNotEmpty) stderrLines.add(trimmed);

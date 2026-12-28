@@ -1221,6 +1221,24 @@ class AppLocalizationsVi extends AppLocalizations {
   String get startDockerDesktop => 'Khởi động Docker';
 
   @override
+  String dockerStartDenied(String command) {
+    return 'Docker đang chạy, nhưng tài khoản của bạn chưa được phép dùng. Chạy lệnh này trong terminal, rồi đăng xuất và đăng nhập lại: $command';
+  }
+
+  @override
+  String dockerStartFailed(String error) {
+    return 'Không khởi động được Docker: $error';
+  }
+
+  @override
+  String get dockerStartNoAnswer =>
+      'Đã khởi động Docker nhưng chưa thấy phản hồi. Hãy kiểm tra lại sau ít phút.';
+
+  @override
+  String get envCheckFailed =>
+      'Kiểm tra bị lỗi nên chưa biết máy đã cài những gì';
+
+  @override
   String get starting => 'Đang khởi động...';
 
   @override

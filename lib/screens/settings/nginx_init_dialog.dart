@@ -43,15 +43,15 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
       _installingMkcert = true;
       _logLines.clear();
     });
-    final exitCode = await NginxService.installMkcert((line) {
+    context.setDialogRunning(true);
+    await NginxService.installMkcert((line) {
       if (mounted) setState(() => _logLines.add(line));
     });
-    if (mounted) {
-      setState(() => _installingMkcert = false);
-      if (exitCode == 0) {
-        await _checkMkcert();
-      }
-    }
+    if (!mounted) return;
+    setState(() => _installingMkcert = false);
+    context.setDialogRunning(false);
+    // Also after a failure: mkcert may be there, and only its CA is not.
+    await _checkMkcert();
   }
 
   Future<void> _pickBaseDir() async {

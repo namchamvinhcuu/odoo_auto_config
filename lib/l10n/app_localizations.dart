@@ -2212,6 +2212,30 @@ abstract class AppLocalizations {
   /// **'Start Docker'**
   String get startDockerDesktop;
 
+  /// No description provided for @dockerStartDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Docker is running, but your user may not use it. Run this in a terminal, then log out and in again: {command}'**
+  String dockerStartDenied(String command);
+
+  /// No description provided for @dockerStartFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Docker could not be started: {error}'**
+  String dockerStartFailed(String error);
+
+  /// No description provided for @dockerStartNoAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Docker was started but does not answer yet. Check again in a moment.'**
+  String get dockerStartNoAnswer;
+
+  /// No description provided for @envCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The check failed, so it is unknown what is installed'**
+  String get envCheckFailed;
+
   /// No description provided for @starting.
   ///
   /// In en, this message translates to:
