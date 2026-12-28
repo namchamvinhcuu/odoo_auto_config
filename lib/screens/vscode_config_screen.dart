@@ -56,7 +56,7 @@ class _VscodeConfigScreenState extends State<VscodeConfigScreen> {
       );
       path = result?.files.single.path;
     }
-    if (path != null) {
+    if (path != null && mounted) {
       setState(() => _odooBinPath = path!);
     }
   }

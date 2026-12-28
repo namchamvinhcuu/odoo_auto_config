@@ -124,7 +124,7 @@ class _ImportWorkspaceDialogState extends State<ImportWorkspaceDialog> {
         dialogTitle: context.l10n.wsSelectDirectory,
       );
     }
-    if (path == null) return;
+    if (path == null || !mounted) return;
 
     setState(() {
       _workspacePath = path!;

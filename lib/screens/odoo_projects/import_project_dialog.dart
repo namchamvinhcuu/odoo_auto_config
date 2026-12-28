@@ -64,7 +64,7 @@ class _ImportProjectDialogState extends State<ImportProjectDialog> {
         dialogTitle: context.l10n.selectProjectDirectory,
       );
     }
-    if (path == null) return;
+    if (path == null || !mounted) return;
 
     setState(() {
       _projectPath = path!;

@@ -69,7 +69,7 @@ class _CloneOdooDialogState extends State<CloneOdooDialog> {
         dialogTitle: context.l10n.baseDirectory,
       );
     }
-    if (path != null) setState(() => _baseDir = path!);
+    if (path != null && mounted) setState(() => _baseDir = path!);
   }
 
   bool get _canClone =>

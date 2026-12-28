@@ -53,7 +53,7 @@ class _PgSetupDialogState extends State<PgSetupDialog> {
       path = await FilePicker.platform
           .getDirectoryPath(dialogTitle: context.l10n.postgresSetupBaseDir);
     }
-    if (path != null) setState(() => _baseDir = path!);
+    if (path != null && mounted) setState(() => _baseDir = path!);
   }
 
   bool get _isValid =>

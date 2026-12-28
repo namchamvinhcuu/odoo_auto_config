@@ -15,7 +15,7 @@ void main() {
     ('install', 17),
     ('docker', 16),
     ('environment', 16),
-    ('dialog', 4),
+    ('dialog', 5),
   ]) {
     test(
         '$group with fake programs',

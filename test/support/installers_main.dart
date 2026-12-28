@@ -18,6 +18,7 @@ import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/postgres_service.dart';
 import 'package:odoo_auto_config/services/python_checker_service.dart';
 import 'package:odoo_auto_config/services/python_install_service.dart';
+import 'package:odoo_auto_config/widgets/log_output.dart';
 import 'package:odoo_auto_config/widgets/vscode_install_dialog.dart';
 
 import 'fake_tools.dart';
@@ -572,6 +573,28 @@ echo installed''');
         });
       });
     }
+
+    // Regression test: the log stayed at its first lines, so the error was out of sight.
+    testWidgets('of VSCode shows the error at the end of a long log',
+        (tester) async {
+      await tester.runAsync(() async {
+        answer('pkexec', 'seq -f "Unpacking %g" 60; exit 100');
+        await openGitDialog(tester, const VscodeInstallDialog());
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(find.text('Install'));
+        final error =
+            find.text('[ERROR] Installation failed with exit code 100');
+        await pumpUntil(tester, 'end', () => error.evaluate().isNotEmpty);
+        // The log moves there.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(gitLog(tester), contains('Unpacking 60'));
+        final box = tester.getRect(find.byType(LogOutput));
+        expect(tester.getRect(error).top, greaterThanOrEqualTo(box.top));
+        expect(tester.getRect(error).bottom, lessThanOrEqualTo(box.bottom));
+      });
+    });
 
     testWidgets('of mkcert is locked while it runs, and shows a failure',
         (tester) async {
