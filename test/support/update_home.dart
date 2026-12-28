@@ -32,14 +32,17 @@ bool shows(String text) => find.textContaining(text).evaluate().isNotEmpty;
 
 Future<void> openHome(WidgetTester tester,
     {Locale locale = const Locale('en'),
-    Size size = const Size(1600, 1000)}) async {
+    Size size = const Size(1600, 1000),
+    bool asksDocker = false,
+    List<Override> overrides = const []}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(ProviderScope(
     overrides: [
-      dockerStatusProvider.overrideWith(_NoDocker.new),
+      if (!asksDocker) dockerStatusProvider.overrideWith(_NoDocker.new),
       localeProvider.overrideWith(() => _Locale(locale)),
+      ...overrides,
     ],
     child: const app.OdooAutoConfigApp(),
   ));

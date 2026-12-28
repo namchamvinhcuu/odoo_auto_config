@@ -10,6 +10,7 @@
 @Timeout(Duration(seconds: 20))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -38,7 +39,7 @@ class _Log extends Fake implements Stdout {
 }
 
 final class _LoggingIO extends RedirectConfigIO {
-  _LoggingIO(super.tempDir);
+  _LoggingIO(super.tempDir, {super.root});
 
   final log = _Log();
 
@@ -151,7 +152,7 @@ void main() {
       for (final name in failing) {
         expect(
             failures(),
-            contains(allOf(startsWith('Cannot load $name from the config: '),
+            contains(allOf(startsWith('Cannot load the $name: '),
                 contains(reason))));
       }
 
@@ -253,6 +254,58 @@ void main() {
       expect(temp.listSync().where((e) => e.path.contains('.corrupt-')),
           isEmpty);
     });
+  });
+
+  // A step of the start that fails must not keep the window from opening.
+  group('attempt', () {
+    for (final (how, step) in <(String, FutureOr<Object?> Function())>[
+      ('at once', () => throw StateError('the reason')),
+      ('later', () async => throw StateError('the reason')),
+    ]) {
+      test('a step that throws $how is logged, and the next one runs',
+          () async {
+        final done = <String>[];
+        await isolated(() async {
+          await attempt('do this', step);
+          await attempt('do that', () => done.add('that'));
+        });
+        expect(done, ['that']);
+        expect(io.log.lines.first, 'Cannot do this: Bad state: the reason');
+        expect(io.log.lines.where((line) => line.startsWith('Cannot ')),
+            hasLength(1));
+      });
+    }
+
+    test('waits for the step', () async {
+      final done = <String>[];
+      Future<void> slow() async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        done.add('this');
+      }
+
+      await isolated(() async {
+        await attempt('do this', slow);
+        done.add('next');
+      });
+      expect(done, ['this', 'next']);
+      expect(io.log.lines, isEmpty);
+    });
+
+    test('watching a config whose folder cannot be reached', () async {
+      final dir = Directory(p.join(temp.path, 'closed', 'config'))
+        ..createSync(recursive: true);
+      final closed = dir.parent.path;
+      addTearDown(() => Process.runSync('chmod', ['700', closed]));
+      expect(Process.runSync('chmod', ['000', closed]).exitCode, 0);
+      io = _LoggingIO(dir.path, root: temp.path)..checkRedirected();
+      addTearDown(StorageService.stopConfigWatcher);
+
+      await isolated(() => attempt(
+          'watch the config', () => StorageService.startConfigWatcher(() {})));
+
+      expect(io.log.lines.first,
+          allOf(startsWith('Cannot watch the config: '), contains(dir.path)));
+    }, skip: Platform.isWindows); // no POSIX modes there
   });
 
   // Regression test cho bug: một giá trị sai làm cả giao diện về mặc định, rồi đổi

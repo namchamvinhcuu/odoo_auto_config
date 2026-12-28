@@ -1185,13 +1185,18 @@ class GitBranchService {
     return url;
   }
 
-  /// Open a URL in the default browser (cross-platform).
+  /// Open a URL in the default browser (cross-platform). Throws when that
+  /// failed.
   static Future<void> openInBrowser(String url) async {
     final cmd = Platform.isMacOS
         ? 'open'
         : Platform.isWindows
         ? 'start'
         : 'xdg-open';
-    await Process.run(cmd, [url], runInShell: true);
+    final result = await Process.run(cmd, [url], runInShell: true);
+    if (result.exitCode != 0) {
+      throw ProcessException(
+          cmd, [url], result.stderr.toString().trim(), result.exitCode);
+    }
   }
 }

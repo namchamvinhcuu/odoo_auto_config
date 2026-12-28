@@ -2,7 +2,8 @@
 // cho bug C7: Cmd+Q không đi qua `onWindowClose`, nên server Odoo còn sống.
 //
 // Config nằm trong thư mục tạm, xem `support/home_io.dart`; kênh của cửa sổ là bản
-// giả. `main()` thật bị dừng ngay trước `runApp`, nên không hỏi docker hay mạng.
+// giả. Binding của test dừng `runApp` trước khi dựng giao diện, nên `main()` thật không
+// hỏi docker hay mạng.
 
 import 'dart:async';
 import 'dart:io';
@@ -32,17 +33,20 @@ class _FakeUpdateNotifier extends UpdateNotifier {
   UpdateState build() => const UpdateState();
 }
 
-class _StopBeforeRunApp implements Exception {}
-
-/// `main()` theo dõi thư mục `instances`, rồi thư mục config ngay trước `runApp`.
+/// `main()` theo dõi thư mục `instances`, rồi thư mục config ngay trước `runApp`; việc
+/// theo dõi thư mục config bị từ chối.
 final class _MainIO extends HomeIO {
   _MainIO(super.tempDir);
 
   final signals = StreamController<FileSystemEvent>();
+  var refused = 0;
 
   @override
-  Stream<FileSystemEvent> fsWatch(String path, int events, bool recursive) =>
-      path == instancesDir ? signals.stream : throw _StopBeforeRunApp();
+  Stream<FileSystemEvent> fsWatch(String path, int events, bool recursive) {
+    if (path == instancesDir) return signals.stream;
+    refused++;
+    throw FileSystemException('Permission denied', path);
+  }
 }
 
 void main() {
@@ -229,10 +233,12 @@ void main() {
     IOOverrides.global = io;
     addTearDown(InstanceService.stopWatching);
 
-    Object? error;
-    runZonedGuarded(app.main, (e, _) => error = e);
-    await waitFor('main() chạy tới runApp', () => error != null);
-    expect(error, isA<_StopBeforeRunApp>());
+    // A13: một bước khởi động bị lỗi không được giữ cửa sổ trắng.
+    StackTrace? stopped;
+    runZonedGuarded(app.main, (_, stack) => stopped = stack);
+    await waitFor('main() chạy tới runApp', () => stopped != null);
+    expect('$stopped', contains('runApp'));
+    expect(io.refused, 1);
 
     // Nơi duy nhất nối các server với `AppShutdown`.
     expect('${AppShutdown.stopServers}', contains("'stopAll'"));

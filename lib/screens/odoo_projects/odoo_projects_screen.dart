@@ -8,6 +8,7 @@ import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/providers/odoo_servers_provider.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/odoo_conf_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
@@ -104,34 +105,25 @@ class _OdooProjectsScreenState extends ConsumerState<OdooProjectsScreen> {
   }
 
   Future<void> _openInBrowser(ProjectInfo proj) async {
-    final url = 'https://${await NginxService.siteDomain(proj.nginxSubdomain!)}';
+    var url = proj.nginxSubdomain!;
     try {
-      if (Platform.isMacOS) {
-        await Process.run('open', [url], runInShell: true);
-      } else if (Platform.isWindows) {
-        await Process.run('cmd', ['/c', 'start', url], runInShell: true);
-      } else {
-        await Process.run('xdg-open', [url], runInShell: true);
-      }
-    } catch (_) {}
+      url = 'https://${await NginxService.siteDomain(url)}';
+      await GitBranchService.openInBrowser(url);
+    } catch (e) {
+      debugPrint('[OdooProjects] cannot open $url: $e');
+      _showCouldNotOpen(url);
+    }
   }
 
   Future<void> _openInFileManager(String path) async {
-    try {
-      if (Platform.isMacOS) {
-        await Process.run('open', [path], runInShell: true);
-      } else if (Platform.isWindows) {
-        await Process.run('explorer', [path], runInShell: true);
-      } else {
-        await Process.run('xdg-open', [path], runInShell: true);
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.couldNotOpen(path))),
-        );
-      }
-    }
+    if (!await PlatformService.openInFileManager(path)) _showCouldNotOpen(path);
+  }
+
+  void _showCouldNotOpen(String target) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.l10n.couldNotOpen(target))),
+    );
   }
 
   Future<void> _openInTerminal(String path) async {

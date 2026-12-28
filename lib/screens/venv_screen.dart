@@ -57,13 +57,18 @@ class _VenvScreenState extends ConsumerState<VenvScreen>
   Future<void> _loadPythons() async {
     if (!mounted) return;
     setState(() => _loading = true);
-    final results = await _checker.detectAll();
-    if (!mounted) return;
-    setState(() {
-      _pythons = results.where((p) => p.hasVenv).toList();
-      if (_pythons.isNotEmpty) _selectedPython = _pythons.first;
-      _loading = false;
-    });
+    try {
+      final results = await _checker.detectAll();
+      if (!mounted) return;
+      setState(() {
+        _pythons = results.where((p) => p.hasVenv).toList();
+        if (_pythons.isNotEmpty) _selectedPython = _pythons.first;
+      });
+    } catch (e) {
+      debugPrint('[VenvScreen] cannot look for Python: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _registerVenv(VenvInfo venv, VenvNotifier notifier) async {

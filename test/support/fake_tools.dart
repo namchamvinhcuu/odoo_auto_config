@@ -16,7 +16,8 @@ import 'folders.dart';
 /// depend on it.
 const _tools = [
   'pkexec', 'systemctl', 'docker', 'brew', 'winget', 'powershell', 'open', //
-  'sudo', 'apt', 'dnf', 'mkcert', 'git', 'code', 'python3', 'which',
+  'sudo', 'apt', 'dnf', 'mkcert', 'git', 'code', 'python3', 'which', //
+  'xdg-open', 'lsof',
 ];
 
 final _bin = p.join(fakeGhRoot, 'bin');

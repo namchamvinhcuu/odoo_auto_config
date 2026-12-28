@@ -100,23 +100,33 @@ class _NginxTabState extends ConsumerState<NginxTab> {
       path = await FilePicker.platform
           .getDirectoryPath(dialogTitle: context.l10n.nginxConfDir);
     }
-    if (path != null) _confDirController.text = path;
+    if (path != null && mounted) _confDirController.text = path;
   }
 
   // ── Port check ──
 
   Future<void> _checkPorts() async {
+    if (!mounted) return;
     setState(() => _checkingPorts = true);
-    final result = await NginxService.checkNginxPorts(
-        _containerNameController.text.trim().isEmpty
-            ? 'nginx'
-            : _containerNameController.text.trim());
-    if (mounted) {
+    try {
+      final result = await NginxService.checkNginxPorts(
+          _containerNameController.text.trim().isEmpty
+              ? 'nginx'
+              : _containerNameController.text.trim());
+      if (!mounted) return;
       setState(() {
         _portConflicts = result.conflicts;
         _dockerNginxRunning = result.dockerNginxRunning;
-        _checkingPorts = false;
       });
+    } catch (e) {
+      debugPrint('[NginxTab] cannot check the ports: $e');
+      if (!mounted) return;
+      setState(() {
+        _nginxError = '$e';
+        _portConflicts ??= []; // null would make [build] check again at once
+      });
+    } finally {
+      if (mounted) setState(() => _checkingPorts = false);
     }
   }
 
@@ -255,6 +265,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
     final confDInside = Directory(p.join(path, 'conf.d'));
     final confDir =
         await confDInside.exists() ? p.join(path, 'conf.d') : path;
+    if (!mounted) return;
 
     setState(() {
       _confDirController.text = confDir;
@@ -746,6 +757,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
             FilledButton.icon(
               onPressed: () async {
                 await _saveNginxSettings();
+                if (!mounted) return;
                 setState(() => _editingNginx = false);
                 _checkPorts();
               },

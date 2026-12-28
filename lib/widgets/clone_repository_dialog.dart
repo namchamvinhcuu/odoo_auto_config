@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -115,6 +114,7 @@ class _CloneRepositoryDialogState extends State<CloneRepositoryDialog> {
       );
     }
     if (path != null) {
+      if (!mounted) return;
       setState(() => _baseDir = path!);
     }
   }
@@ -146,6 +146,20 @@ class _CloneRepositoryDialogState extends State<CloneRepositoryDialog> {
       }
     });
     return exitCode == 0;
+  }
+
+  static final _progress = RegExp(r'^(.+?):\s+\d+%');
+
+  /// Git repeats a progress line for every percent: only the latest one of a
+  /// phase is kept, or hundreds of them push the reason of a failure out of
+  /// sight.
+  void _addOutput(String line) {
+    final phase = _progress.firstMatch(line)?[1];
+    if (phase != null && _progress.firstMatch(_logLines.last)?[1] == phase) {
+      _logLines.last = line;
+    } else {
+      _logLines.add(line);
+    }
   }
 
   Future<void> _clone() async {
@@ -207,35 +221,20 @@ class _CloneRepositoryDialogState extends State<CloneRepositoryDialog> {
       await Directory(targetParentDir).create(recursive: true);
       // No working dir: targetDir is absolute and the repo does not exist yet.
       final process = await startGitInCurrentDir(args, executable: git);
-      final stderrLines = <String>[];
-
-      final stdoutDone = process.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen((data) {
-        for (final rawLine in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(rawLine);
-          if (cleaned != null && mounted) {
-            setState(() => _logLines.add(cleaned));
-          }
+      final outputLines = <String>[];
+      final exitCode = await followProcess(process, (line) {
+        final trimmed = line.trim();
+        if (trimmed.isNotEmpty) outputLines.add(trimmed);
+        final cleaned = CommandRunner.cleanLine(line);
+        if (cleaned != null && mounted) {
+          setState(() => _addOutput(cleaned));
         }
-      }).asFuture();
-
-      final stderrDone = process.stderr.transform(const Utf8Decoder(allowMalformed: true)).listen((data) {
-        for (final rawLine in data.split('\n')) {
-          final trimmed = rawLine.trim();
-          if (trimmed.isNotEmpty) stderrLines.add(trimmed);
-          final cleaned = CommandRunner.cleanLine(rawLine);
-          if (cleaned != null && mounted) {
-            setState(() => _logLines.add(cleaned));
-          }
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
+      });
       if (!mounted) return;
 
       if (exitCode != 0) {
         setState(() {
-          for (final line in stderrLines) {
+          for (final line in outputLines) {
             if (!_logLines.contains(line) && !line.contains('%')) {
               _logLines.add('[ERROR] $line');
             }

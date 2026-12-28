@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/services/docker_install_service.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
@@ -32,7 +33,7 @@ class DockerStatusNotifier extends Notifier<DockerStatus> {
       final installed = await DockerInstallService.isInstalled();
       final running = installed ? await DockerInstallService.isRunning() : false;
 
-      state = DockerStatus(installed: installed, running: running);
+      _show(installed, running);
 
       if (!installed || running) break;
       if (attempt < 2) {
@@ -43,11 +44,21 @@ class DockerStatusNotifier extends Notifier<DockerStatus> {
     if (state.installed == true && state.running == true) {
       _pollTimer?.cancel();
       await _autoStartNginx();
-    } else if (state.showBanner) {
-      // Docker installed but not running → poll every 10s until it starts
+    } else {
+      // Poll every 10s until it runs, also under a dismissed banner: nginx is
+      // started then.
       _startPolling();
     }
   }
+
+  /// A dismissed banner stays hidden until Docker has run again, or until there
+  /// is something else to say because Docker was installed or removed.
+  void _show(bool installed, bool running) => state = DockerStatus(
+        installed: installed,
+        running: running,
+        dismissed:
+            state.dismissed && !running && installed == state.installed,
+      );
 
   /// Periodically recheck Docker status until it's running.
   void _startPolling() {
@@ -55,7 +66,7 @@ class DockerStatusNotifier extends Notifier<DockerStatus> {
     _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) async {
       final installed = await DockerInstallService.isInstalled();
       final running = installed ? await DockerInstallService.isRunning() : false;
-      state = DockerStatus(installed: installed, running: running);
+      _show(installed, running);
       if (running) {
         _pollTimer?.cancel();
         _pollTimer = null;
@@ -85,8 +96,14 @@ class DockerStatusNotifier extends Notifier<DockerStatus> {
 
     try {
       final docker = await PlatformService.dockerPath;
-      await Process.run(docker, ['start', container], runInShell: true);
-    } catch (_) {}
+      final result =
+          await Process.run(docker, ['start', container], runInShell: true);
+      if (result.exitCode != 0) {
+        debugPrint('[DockerStatus] start $container: ${result.stderr}');
+      }
+    } catch (e) {
+      debugPrint('[DockerStatus] start $container: $e');
+    }
   }
 }
 

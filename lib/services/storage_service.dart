@@ -346,6 +346,12 @@ class StorageService {
   static Future<void> Function(String path) createPrivateFile =
       _createPrivateFile;
 
+  /// Writes a new file that holds a password, readable by the owner only.
+  static Future<void> writePrivateFile(String path, String content) async {
+    await createPrivateFile(path);
+    await File(path).writeAsString(content);
+  }
+
   static Future<void> _createPrivateFile(String path) async {
     if (Platform.isWindows) return;
     // `rm`: someone may still hold a leftover file open. `set -C`: do not reuse

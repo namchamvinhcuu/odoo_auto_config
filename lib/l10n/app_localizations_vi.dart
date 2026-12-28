@@ -2261,6 +2261,11 @@ class AppLocalizationsVi extends AppLocalizations {
       'Hãy xử lý nguyên nhân, đổi port nếu cần, rồi tạo lại.';
 
   @override
+  String postgresActionFailed(String error) {
+    return 'Lệnh PostgreSQL thất bại: $error';
+  }
+
+  @override
   String get folderNameInvalid => 'Hãy nhập tên thư mục không chứa / hoặc \\.';
 
   @override

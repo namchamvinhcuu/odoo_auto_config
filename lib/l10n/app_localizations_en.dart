@@ -2291,6 +2291,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Fix the cause, change the port if needed, then create again.';
 
   @override
+  String postgresActionFailed(String error) {
+    return 'PostgreSQL command failed: $error';
+  }
+
+  @override
   String get folderNameInvalid => 'Enter a folder name without / or \\.';
 
   @override

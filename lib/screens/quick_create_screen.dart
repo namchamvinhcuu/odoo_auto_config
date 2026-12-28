@@ -56,8 +56,21 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
 
   Future<void> _loadData() async {
     setState(() => _loading = true);
-    final profilesJson = await StorageService.loadProfiles();
-    final projectsJson = await StorageService.loadProjects();
+    final List<Map<String, dynamic>> profilesJson;
+    final List<Map<String, dynamic>> projectsJson;
+    try {
+      profilesJson = await StorageService.loadProfiles();
+      projectsJson = await StorageService.loadProjects();
+    } catch (e) {
+      debugPrint('[QuickCreateDialog] cannot load the config: $e');
+      if (!mounted) return;
+      setState(() {
+        _logs.add('[ERROR] $e');
+        _loading = false;
+      });
+      return;
+    }
+    if (!mounted) return;
     // Find max port across all projects
     int maxPort = 8068;
     for (final pr in projectsJson) {
@@ -92,6 +105,7 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
 
     final conflict =
         await StorageService.checkPortConflict(httpPort, lpPort, null);
+    if (!mounted) return;
     setState(() => _portError = conflict);
   }
 
@@ -109,6 +123,7 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
 
     final conflict =
         await StorageService.checkPortConflict(httpPort, lpPort, null);
+    if (!mounted) return;
     if (conflict != null) {
       setState(() {
         _portError = conflict;
@@ -157,7 +172,8 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
 
       final confPath = p.join(projectPath, 'odoo.conf');
       final filestorePath = p.join(projectPath, 'filestore');
-      await File(confPath).writeAsString(
+      await StorageService.writePrivateFile(
+        confPath,
         OdooTemplates.odooConf(
           httpPort: httpPort,
           longpollingPort: lpPort,
@@ -486,6 +502,7 @@ class _QuickCreateDialogState extends ConsumerState<QuickCreateDialog> {
     _projectNameController.dispose();
     _httpPortController.dispose();
     _longpollingPortController.dispose();
+    _gitOrgController.dispose();
     super.dispose();
   }
 

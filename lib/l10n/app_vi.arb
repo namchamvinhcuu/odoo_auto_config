@@ -718,6 +718,7 @@
   "folderTakenPostgres": "Nếu đó là project PostgreSQL, hãy khởi động bằng lệnh \"docker compose up -d\" trong thư mục đó. Nếu không, hãy chọn thư mục gốc khác.",
   "postgresStartFailed": "Đã tạo các file trong {path} nhưng container không khởi động được: {error}",
   "postgresStartRetry": "Hãy xử lý nguyên nhân, đổi port nếu cần, rồi tạo lại.",
+  "postgresActionFailed": "Lệnh PostgreSQL thất bại: {error}",
   "folderNameInvalid": "Hãy nhập tên thư mục không chứa / hoặc \\.",
   "folderKept": "Vẫn giữ {path} vì app không xác định được project đã được lưu hay chưa.",
   "postgresDockerUnreachable": "Docker không phản hồi nên chưa tạo gì: {error}",

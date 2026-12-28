@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 
 import 'package:odoo_auto_config/constants/app_constants.dart';
@@ -124,6 +122,14 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
       if (mounted && _baseBranch == base) {
         setState(() => _noChanges = noChanges);
       }
+    } catch (e) {
+      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
+    }
+  }
+
+  Future<void> _openPr(String url) async {
+    try {
+      await GitBranchService.openInBrowser(url);
     } catch (e) {
       if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
     }
@@ -494,15 +500,7 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
                       if (_prUrl != null) ...[
                         const SizedBox(width: AppSpacing.md),
                         FilledButton.tonalIcon(
-                          onPressed: () => Process.run(
-                            Platform.isMacOS
-                                ? 'open'
-                                : Platform.isWindows
-                                    ? 'start'
-                                    : 'xdg-open',
-                            [_prUrl!],
-                            runInShell: true,
-                          ),
+                          onPressed: () => _openPr(_prUrl!),
                           icon: const Icon(Icons.open_in_new,
                               size: AppIconSize.md),
                           label: Text(context.l10n.prViewInBrowser),

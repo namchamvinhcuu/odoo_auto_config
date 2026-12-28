@@ -153,6 +153,14 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
     }
   }
 
+  Future<void> _openPr(String url) async {
+    try {
+      await GitBranchService.openInBrowser(url);
+    } catch (e) {
+      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
+    }
+  }
+
   void _addLine(String line) {
     if (line.contains('\r')) line = line.split('\r').last;
     if (line.trim().isEmpty) return;
@@ -516,15 +524,7 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
                       if (_prUrl != null) ...[
                         const SizedBox(width: AppSpacing.md),
                         FilledButton.tonalIcon(
-                          onPressed: () => Process.run(
-                            Platform.isMacOS
-                                ? 'open'
-                                : Platform.isWindows
-                                    ? 'start'
-                                    : 'xdg-open',
-                            [_prUrl!],
-                            runInShell: true,
-                          ),
+                          onPressed: () => _openPr(_prUrl!),
                           icon: const Icon(Icons.open_in_new,
                               size: AppIconSize.md),
                           label: Text(context.l10n.prViewInBrowser),

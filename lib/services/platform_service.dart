@@ -584,21 +584,16 @@ if (\$result -eq [System.Windows.Forms.DialogResult]::OK) {
   /// - Windows: `cmd /c code <path>`.
   /// - Linux: `code <path>`.
   ///
-  /// Returns `true` nếu launch OK, `false` nếu Process.run fail.
+  /// Returns `true` nếu launch OK, `false` nếu lệnh lỗi hoặc không chạy được.
   static Future<bool> openInVscode(String path) async {
     try {
-      if (isMacOS) {
-        await Process.run('open', [
-          '-a',
-          'Visual Studio Code',
-          path,
-        ], runInShell: true);
-      } else if (isWindows) {
-        await Process.run('cmd', ['/c', 'code', path], runInShell: true);
-      } else {
-        await Process.run('code', [path], runInShell: true);
-      }
-      return true;
+      final (command, args) = isMacOS
+          ? ('open', ['-a', 'Visual Studio Code', path])
+          : isWindows
+              ? ('cmd', ['/c', 'code', path])
+              : ('code', [path]);
+      final result = await Process.run(command, args, runInShell: true);
+      return result.exitCode == 0;
     } catch (_) {
       return false;
     }

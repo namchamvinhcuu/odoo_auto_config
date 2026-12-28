@@ -107,6 +107,45 @@ esac''');
     expect(find.textContaining('created successfully'), findsNothing);
   }
 
+  // Regression test for A14: the spinner turned for ever.
+  testWidgets('a search for Python that throws ends the spinner',
+      (tester) async {
+    final original = PythonCheckerService.candidates;
+    addTearDown(() => PythonCheckerService.candidates = original);
+    PythonCheckerService.candidates = () => throw StateError('no PATH');
+    await tester.runAsync(() async {
+      await show(tester, const VenvScreen());
+      await tester.tap(find.widgetWithText(Tab, l10n.createNew));
+      await pumpUntil(tester, 'the form', () => button.evaluate().isNotEmpty);
+    });
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the screen closed during the search for Python throws nothing',
+      (tester) async {
+    final go = p.join(temp, 'go');
+    fakePython(works);
+    final python = PythonCheckerService.candidates().single;
+    final slow = writeScript(p.join(temp, 'slow', 'python3.12'), '''
+touch '$temp/asked'; i=0
+while [ ! -e '$go' ] && [ \$i -lt 200 ]; do sleep 0.05; i=\$((i+1)); done
+[ "\$*" != "-c import venv" ] || touch '$temp/ended'
+exec '$python' "\$@"''');
+    PythonCheckerService.candidates = () => [slow];
+    await tester.runAsync(() async {
+      await show(tester, const VenvScreen());
+      await pumpUntil(tester, 'the search',
+          () => snapshot(temp).containsKey('asked'));
+      await show(tester, const Text('another tab'));
+      fill(temp, {'go': ''});
+      await pumpUntil(tester, 'its end',
+          () => snapshot(temp).containsKey('ended'));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('creates and registers a venv', (tester) async {
     fakePython(works);
     await tester.runAsync(() async {

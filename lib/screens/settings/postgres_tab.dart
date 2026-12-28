@@ -315,10 +315,8 @@ class PostgresTab extends ConsumerWidget {
                 IconButton(
                   onPressed: s.pgActionLoading
                       ? null
-                      : () => notifier.pgContainerAction(
-                            server.containerName!,
-                            PostgresService.stopContainer,
-                          ),
+                      : () => _control(context, notifier,
+                            () => PostgresService.stopContainer(server.containerName!)),
                   icon: const Icon(Icons.stop),
                   tooltip: 'Stop',
                   color: Colors.red,
@@ -326,10 +324,8 @@ class PostgresTab extends ConsumerWidget {
                 IconButton(
                   onPressed: s.pgActionLoading
                       ? null
-                      : () => notifier.pgContainerAction(
-                            server.containerName!,
-                            PostgresService.restartContainer,
-                          ),
+                      : () => _control(context, notifier,
+                            () => PostgresService.restartContainer(server.containerName!)),
                   icon: const Icon(Icons.refresh),
                   tooltip: 'Restart',
                 ),
@@ -337,10 +333,8 @@ class PostgresTab extends ConsumerWidget {
                 IconButton(
                   onPressed: s.pgActionLoading
                       ? null
-                      : () => notifier.pgContainerAction(
-                            server.containerName!,
-                            PostgresService.startContainer,
-                          ),
+                      : () => _control(context, notifier,
+                            () => PostgresService.startContainer(server.containerName!)),
                   icon: const Icon(Icons.play_arrow),
                   tooltip: 'Start',
                   color: Colors.green,
@@ -348,7 +342,13 @@ class PostgresTab extends ConsumerWidget {
             ] else if (!isDocker && !server.isReady)
               IconButton(
                 onPressed:
-                    s.pgActionLoading ? null : () => notifier.pgLocalStartAction(),
+                    s.pgActionLoading
+                        ? null
+                        : () => _control(
+                            context,
+                            notifier,
+                            () => PostgresService.startLocalService(
+                                server.serviceName)),
                 icon: const Icon(Icons.play_arrow),
                 tooltip: 'Start',
                 color: Colors.green,
@@ -374,5 +374,19 @@ class PostgresTab extends ConsumerWidget {
           ? Colors.green.withValues(alpha: 0.1)
           : Colors.red.withValues(alpha: 0.1),
     );
+  }
+
+  /// Runs [action] and shows a problem, also when the user has left the tab.
+  Future<void> _control(BuildContext context, SettingsNotifier notifier,
+      Future<String?> Function() action) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.l10n;
+    final problem = await notifier.pgAction(action);
+    if (problem == null || !messenger.mounted) return;
+    messenger.showSnackBar(SnackBar(
+      content: SelectableText(l10n.postgresActionFailed(problem)),
+      duration: const Duration(seconds: 15),
+      showCloseIcon: true,
+    ));
   }
 }

@@ -99,6 +99,34 @@ void main() {
         });
       }
 
+      // Regression test: nothing happened when the browser did not open.
+      testWidgets('a browser that does not open is an error in the log',
+          (tester) async {
+        await tester.runAsync(() async {
+          await open(tester);
+          ghAnswers('echo https://github.com/o/r/pull/12');
+          await create(tester);
+          final before = gitLog(tester);
+
+          expect(await openedUrl(tester), 'https://github.com/o/r/pull/12');
+          // Enough for an error line, had there been one.
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          await tester.pump();
+          expect(gitLog(tester), before);
+
+          for (final program in ['xdg-open', 'open']) {
+            writeScript(p.join(fakeGhRoot, 'bin', program),
+                'echo "no handler" >&2; exit 3');
+          }
+          await tester.tap(find.text('View in Browser'));
+          await pumpUntil(tester, 'the error',
+              () => gitLog(tester).length > before.length);
+          expect(gitLog(tester).skip(before.length),
+              [allOf(startsWith('[-] '), contains('no handler'))]);
+          await closeGitDialog(tester);
+        });
+      });
+
       testWidgets('a pull request that already exists', (tester) async {
         await tester.runAsync(() async {
           await open(tester);

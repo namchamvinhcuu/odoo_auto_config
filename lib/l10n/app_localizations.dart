@@ -3928,6 +3928,12 @@ abstract class AppLocalizations {
   /// **'Fix the cause, change the port if needed, then create again.'**
   String get postgresStartRetry;
 
+  /// No description provided for @postgresActionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'PostgreSQL command failed: {error}'**
+  String postgresActionFailed(String error);
+
   /// No description provided for @folderNameInvalid.
   ///
   /// In en, this message translates to:

@@ -556,7 +556,12 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
         isDefault ? url : '$url/tree/$branch',
       );
     } catch (e) {
-      _showError(e);
+      if (!mounted) return;
+      // Not [_showError]: a git action started meanwhile keeps the dialog locked.
+      setState(() {
+        _message = gitErrorText(context.l10n, e);
+        _isError = true;
+      });
     }
   }
 

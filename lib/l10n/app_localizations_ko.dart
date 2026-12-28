@@ -2222,6 +2222,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get postgresStartRetry => '원인을 해결하고 필요하면 포트를 변경한 다음 다시 생성하세요.';
 
   @override
+  String postgresActionFailed(String error) {
+    return 'PostgreSQL 명령 실패: $error';
+  }
+
+  @override
   String get folderNameInvalid => '/ 또는 \\ 없이 폴더 이름을 입력하세요.';
 
   @override

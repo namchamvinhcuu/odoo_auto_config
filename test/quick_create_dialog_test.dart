@@ -49,6 +49,31 @@ class _ObservedNotifier extends OdooProjectsNotifier {
   }
 }
 
+/// The config file: a read waits for [gate], and then fails with [error].
+class _GatedConfig extends ObservedFile {
+  _GatedConfig(super.real);
+
+  static Completer<void>? gate;
+  static Object? error;
+  static int waiting = 0;
+
+  static void reset() {
+    gate = null;
+    error = null;
+    waiting = 0;
+  }
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    if (gate case final gate? when !gate.isCompleted) {
+      waiting++;
+      await gate.future;
+    }
+    if (error case final error?) throw error;
+    return super.readAsBytes();
+  }
+}
+
 void main() {
   final l10n = lookupAppLocalizations(const Locale('en'));
   final dialog = find.byType(QuickCreateDialog);
@@ -164,8 +189,7 @@ void main() {
   String portShown(WidgetTester tester, String label) =>
       tester.widget<TextField>(field(label)).controller!.text;
 
-  /// Mở màn hình rồi mở Quick Create.
-  Future<void> open(WidgetTester tester) async {
+  Future<void> showScreen(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1600, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -180,6 +204,11 @@ void main() {
     ));
     await pumpUntil(tester, 'danh sách project',
         () => container.read(odooProjectsProvider).hasValue);
+  }
+
+  /// Mở màn hình rồi mở Quick Create.
+  Future<void> open(WidgetTester tester) async {
+    await showScreen(tester);
     await tap(tester, find.widgetWithText(FilledButton, l10n.create));
     await pumpUntil(tester, 'form Quick Create',
         () => field(l10n.projectName).evaluate().isNotEmpty);
@@ -437,6 +466,114 @@ void main() {
     expect(config.readAsStringSync(), '{"projects": [');
     expect(snapshot(demo), contains('odoo.conf'));
     expect(find.textContaining('Rolled back'), findsNothing);
+  });
+
+  // Regression test for C19: other users of the machine could read the password.
+  testWidgets('odoo.conf has the password and only its owner can read it',
+      (tester) async {
+    const password = 'p@ss word'; // secret-allow
+    config.writeAsStringSync(jsonEncode({
+      ...saved(),
+      'profiles': [
+        const Profile(
+                id: '1',
+                name: 'dev',
+                venvPath: '/v',
+                odooBinPath: '/o/odoo-bin',
+                dbPassword: password)
+            .toJson(),
+      ],
+    }));
+    await tester.runAsync(() async {
+      await open(tester);
+      await createDone(tester);
+    });
+
+    final conf = disk(p.join(demo, 'odoo.conf'));
+    expect(
+        const LineSplitter()
+            .convert(conf.readAsStringSync())
+            .map((line) => line.replaceAll(' = ', '=')),
+        containsAll(['db_password=$password', 'http_port=8069']));
+    expect((conf.statSync().mode & 0x1ff).toRadixString(8), '600');
+  }, skip: Platform.isWindows); // no POSIX modes there
+
+  // Regression test for A14: it turned for ever.
+  testWidgets('a config that cannot be read is shown instead of the spinner',
+      (tester) async {
+    (IOOverrides.current! as MappedConfigIO).wrapConfig = _GatedConfig.new;
+    addTearDown(_GatedConfig.reset);
+    await tester.runAsync(() async {
+      await showScreen(tester);
+      _GatedConfig.error = const FileSystemException('Permission denied');
+      await tap(tester, find.widgetWithText(FilledButton, l10n.create));
+      await log(tester, '[ERROR] FileSystemException: Permission denied');
+      expect(
+          find.descendant(
+              of: dialog, matching: find.byType(CircularProgressIndicator)),
+          findsNothing);
+      await tap(tester, closeButton());
+    });
+    expect(dialog, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  group('closing while the config is read throws nothing:', () {
+    late Completer<void> gate;
+
+    setUp(() {
+      (IOOverrides.current! as MappedConfigIO).wrapConfig = _GatedConfig.new;
+      addTearDown(_GatedConfig.reset);
+      gate = Completer<void>();
+    });
+
+    /// ESC while a read waits, and then the rest of that read.
+    Future<void> closeDuringRead(WidgetTester tester) async {
+      await pumpUntil(tester, 'the read', () => _GatedConfig.waiting > 0);
+      await pressEscape(tester);
+      expect(dialog, findsNothing);
+      gate.complete();
+      // Enough for the dialog to go on, and for its error to reach the test.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+
+    for (final fails in [false, true]) {
+      testWidgets('at the start${fails ? ', and the read fails' : ''}',
+          (tester) async {
+        await tester.runAsync(() async {
+          await showScreen(tester);
+          _GatedConfig.gate = gate;
+          if (fails) _GatedConfig.error = const FileSystemException('late');
+          await tester.tap(find.widgetWithText(FilledButton, l10n.create));
+          await closeDuringRead(tester);
+        });
+      });
+    }
+
+    testWidgets('while a typed port is checked', (tester) async {
+      await tester.runAsync(() async {
+        await open(tester);
+        _GatedConfig.gate = gate;
+        await tester.enterText(field(l10n.httpPort), '9100');
+        await closeDuringRead(tester);
+      });
+    });
+
+    testWidgets('while Create checks the ports, and nothing is created',
+        (tester) async {
+      await tester.runAsync(() async {
+        await open(tester);
+        writeProjects([
+          {'name': 'theirs', 'path': '/theirs', 'httpPort': 8069},
+        ]);
+        _GatedConfig.gate = gate;
+        await create(tester);
+        await closeDuringRead(tester);
+      });
+      expect(snapshot(baseDir), isEmpty);
+    });
   });
 
   testWidgets('a double click creates the project once', (tester) async {

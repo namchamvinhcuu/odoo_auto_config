@@ -890,6 +890,8 @@
     }
   },
   "postgresStartRetry": "Fix the cause, change the port if needed, then create again.",
+  "postgresActionFailed": "PostgreSQL command failed: {error}",
+  "@postgresActionFailed": { "placeholders": { "error": { "type": "String" } } },
   "folderNameInvalid": "Enter a folder name without / or \\.",
   "folderKept": "{path} was kept, because the app cannot tell whether the project was saved.",
   "@folderKept": {

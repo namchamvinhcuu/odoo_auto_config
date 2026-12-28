@@ -129,7 +129,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
     final modifier = Platform.isMacOS
         ? HardwareKeyboard.instance.isMetaPressed
         : HardwareKeyboard.instance.isControlPressed;
-    if (modifier) {
+    // Under a dialog a tab change would dispose the screen that waits for the
+    // dialog's result, and the result would be lost.
+    if (modifier && !Navigator.of(context).canPop()) {
       if (event.logicalKey == LogicalKeyboardKey.bracketLeft) {
         _goBack();
         return true;
@@ -160,16 +162,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   static const _manualUrl =
       'https://github.com/namchamvinhcuu/workspace-configuration#readme';
 
-  Future<void> _openUserManual() async {
+  Future<void> _openUrl(String url) async {
+    final l10n = context.l10n;
     try {
-      if (Platform.isMacOS) {
-        await Process.run('open', [_manualUrl], runInShell: true);
-      } else if (Platform.isWindows) {
-        await Process.run('cmd', ['/c', 'start', _manualUrl], runInShell: true);
-      } else {
-        await Process.run('xdg-open', [_manualUrl], runInShell: true);
-      }
-    } catch (_) {}
+      await GitBranchService.openInBrowser(url);
+    } catch (e) {
+      debugPrint('[HomeScreen] cannot open $url: $e');
+      _showSnackBar(l10n.couldNotOpen(url));
+    }
   }
 
   void _showSnackBar(String message, {SnackBarAction? action}) {
@@ -197,7 +197,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   Future<void> _performUpdate() async {
     final l10n = context.l10n;
     final info = ref.read(updateProvider).info!;
-    void openReleasePage() => GitBranchService.openInBrowser(info.releaseUrl!);
+    // The SnackBar button can be pressed after this screen is gone.
+    void openReleasePage() {
+      if (mounted) _openUrl(info.releaseUrl!);
+    }
+
     if (!info.canInstall) {
       openReleasePage();
       return;
@@ -332,11 +336,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
         ? context.l10n.newWindow
         : '${context.l10n.newWindow}  (${newWindowShortcut.format()})';
 
-    final dockerBanner = dockerStatus.installed == false
-        ? context.l10n.dockerNotInstalledBanner
-        : (dockerStatus.installed == true && dockerStatus.running == false)
-            ? context.l10n.dockerNotRunningBanner
-            : null;
+    final dockerBanner = !dockerStatus.showBanner
+        ? null
+        : dockerStatus.installed == false
+            ? context.l10n.dockerNotInstalledBanner
+            : context.l10n.dockerNotRunningBanner;
 
     return Listener(
       onPointerDown: (event) {
@@ -541,7 +545,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
                         label: const Text('Check Update'),
                       ),
                       TextButton.icon(
-                        onPressed: _openUserManual,
+                        onPressed: () => _openUrl(_manualUrl),
                         icon: const Icon(Icons.menu_book,
                             size: AppIconSize.lg),
                         label: Text(context.l10n.userManual),

@@ -629,69 +629,42 @@ class PostgresService {
     }
   }
 
-  // ── Docker Container Controls ──
+  // ── Server Controls ──
 
-  /// Start a Docker container
-  static Future<bool> startContainer(String containerName) async {
-    try {
-      final docker = await PlatformService.dockerPath;
-      final result = await Process.run(
-          docker, ['start', containerName],
-          runInShell: true);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
+  /// Each returns why it failed, null when it worked.
+  static Future<String?> startContainer(String name) => _docker('start', name);
+
+  static Future<String?> stopContainer(String name) => _docker('stop', name);
+
+  static Future<String?> restartContainer(String name) =>
+      _docker('restart', name);
+
+  static Future<String?> _docker(String command, String name) async =>
+      _control(await PlatformService.dockerPath, [command, name]);
+
+  /// [serviceName] as detected: a Homebrew formula carries its version
+  /// (`postgresql@16`), a Windows service too.
+  static Future<String?> startLocalService(String? serviceName) async {
+    if (PlatformService.isMacOS) {
+      return _control(await PlatformService.brewPath,
+          ['services', 'start', serviceName ?? 'postgresql']);
     }
+    if (PlatformService.isLinux) {
+      return _control('pkexec', ['systemctl', 'start', 'postgresql']);
+    }
+    return _control('net', ['start', serviceName ?? 'postgresql']);
   }
 
-  /// Stop a Docker container
-  static Future<bool> stopContainer(String containerName) async {
+  static Future<String?> _control(String executable, List<String> args) async {
     try {
-      final docker = await PlatformService.dockerPath;
-      final result = await Process.run(
-          docker, ['stop', containerName],
-          runInShell: true);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Restart a Docker container
-  static Future<bool> restartContainer(String containerName) async {
-    try {
-      final docker = await PlatformService.dockerPath;
-      final result = await Process.run(
-          docker, ['restart', containerName],
-          runInShell: true);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Start local PostgreSQL service
-  static Future<bool> startLocalService() async {
-    try {
-      if (PlatformService.isMacOS) {
-        final brew = await PlatformService.brewPath;
-        final result = await Process.run(
-            brew, ['services', 'start', 'postgresql'],
-            runInShell: true);
-        return result.exitCode == 0;
-      } else if (PlatformService.isLinux) {
-        final result = await Process.run(
-            'pkexec', ['systemctl', 'start', 'postgresql'],
-            runInShell: true);
-        return result.exitCode == 0;
-      } else {
-        final result = await Process.run(
-            'net', ['start', 'postgresql'],
-            runInShell: true);
-        return result.exitCode == 0;
-      }
-    } catch (_) {
-      return false;
+      final result = await runCommand(executable, args);
+      if (result.isSuccess) return null;
+      final detail = result.stderr.trim().isNotEmpty
+          ? result.stderr.trim()
+          : result.stdout.trim();
+      return detail.isNotEmpty ? detail : 'exit code ${result.exitCode}';
+    } catch (e) {
+      return '$e';
     }
   }
 
@@ -852,7 +825,8 @@ class PostgresService {
 
     // Write .env
     onOutput('[+] Writing .env');
-    await File(p.join(projectDir, '.env')).writeAsString(
+    await StorageService.writePrivateFile(
+        p.join(projectDir, '.env'),
         PostgresTemplates.envFile(
       user: dbUser,
       password: dbPassword,

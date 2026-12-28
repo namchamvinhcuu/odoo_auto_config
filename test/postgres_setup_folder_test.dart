@@ -145,6 +145,15 @@ void main() {
       });
     }
 
+    // Regression test for C19: other users of the machine could read the password.
+    test('writes a .env that only its owner can read', () async {
+      await init();
+
+      expect(snapshot(project)['.env'], written('x', 5433)['.env']);
+      final mode = File(p.join(project, '.env')).statSync().mode;
+      expect((mode & 0x1ff).toRadixString(8), '600');
+    }, skip: Platform.isWindows); // no POSIX modes there
+
     test('a failed start without an error text says the exit code', () async {
       result = const CommandResult(exitCode: 17, stdout: '', stderr: '');
 

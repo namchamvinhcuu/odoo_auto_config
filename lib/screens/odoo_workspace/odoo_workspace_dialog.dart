@@ -164,10 +164,12 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
     _loadingMore = true;
     if (mounted) setState(() {});
 
-    await Future.wait(unloaded.map(_loadRepoStatus));
-
-    _loadingMore = false;
-    if (mounted) setState(() {});
+    try {
+      await Future.wait(unloaded.map(_loadRepoStatus));
+    } finally {
+      _loadingMore = false;
+      if (mounted) setState(() {});
+    }
   }
 
   Future<List<String>> _scanProjectRepos(Directory projectDir) async {
@@ -673,24 +675,11 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
       );
       return;
     }
-    try {
-      if (Platform.isMacOS) {
-        await Process.run(
-          'open',
-          ['-a', 'Visual Studio Code', path],
-          runInShell: true,
-        );
-      } else if (Platform.isWindows) {
-        await Process.run('cmd', ['/c', 'code', path], runInShell: true);
-      } else {
-        await Process.run('code', [path], runInShell: true);
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.couldNotOpenVscode)),
-        );
-      }
+    final ok = await PlatformService.openInVscode(path);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.couldNotOpenVscode)),
+      );
     }
   }
 
@@ -701,20 +690,11 @@ class _OdooWorkspaceDialogState extends State<OdooWorkspaceDialog> {
 
   Future<void> _openProjectFolder() async {
     _dismissSearchFocus();
-    try {
-      if (Platform.isMacOS) {
-        await Process.run('open', [widget.projectPath], runInShell: true);
-      } else if (Platform.isWindows) {
-        await Process.run('explorer', [widget.projectPath], runInShell: true);
-      } else {
-        await Process.run('xdg-open', [widget.projectPath], runInShell: true);
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.couldNotOpen(widget.projectPath))),
-        );
-      }
+    final ok = await PlatformService.openInFileManager(widget.projectPath);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.couldNotOpen(widget.projectPath))),
+      );
     }
   }
 

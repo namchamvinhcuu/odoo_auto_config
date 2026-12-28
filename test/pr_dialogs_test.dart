@@ -11,8 +11,8 @@ import 'support/fake_gh.dart';
 void main() {
   // Hai lần chạy: gộp lại thì quá lâu khi máy bận.
   for (final (dialog, rows) in [
-    ('CreatePRDialog', 27),
-    ('RepoCreatePRDialog', 30),
+    ('CreatePRDialog', 28),
+    ('RepoCreatePRDialog', 31),
   ]) {
     test(
         '$dialog with a fake gh',

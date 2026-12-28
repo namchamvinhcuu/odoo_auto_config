@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/providers/odoo_servers_provider.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
@@ -64,17 +63,17 @@ class _OdooServerLogDialogState extends ConsumerState<OdooServerLogDialog> {
 
   Future<void> _openBrowser() async {
     if (!widget.hasNginx) return;
-    final url =
-        'https://${await NginxService.siteDomain(widget.nginxSubdomain!)}';
+    var url = widget.nginxSubdomain!;
     try {
-      if (Platform.isMacOS) {
-        await Process.run('open', [url], runInShell: true);
-      } else if (Platform.isWindows) {
-        await Process.run('cmd', ['/c', 'start', url], runInShell: true);
-      } else {
-        await Process.run('xdg-open', [url], runInShell: true);
-      }
-    } catch (_) {}
+      url = 'https://${await NginxService.siteDomain(url)}';
+      await GitBranchService.openInBrowser(url);
+    } catch (e) {
+      debugPrint('[OdooServerLog] cannot open $url: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.couldNotOpen(url))),
+      );
+    }
   }
 
   @override

@@ -332,21 +332,18 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   // ── PostgreSQL actions ──
 
-  Future<void> pgContainerAction(
-      String container, Future<bool> Function(String) action) async {
-    if (state.pgActionLoading) return;
+  /// Runs [action], which returns why it failed, and rescans the servers.
+  /// Returns that reason, null when it worked.
+  Future<String?> pgAction(Future<String?> Function() action) async {
+    if (state.pgActionLoading) return null;
     state = state.copyWith(pgActionLoading: true);
-    await action(container);
-    await scanPgServers();
-    state = state.copyWith(pgActionLoading: false);
-  }
-
-  Future<void> pgLocalStartAction() async {
-    if (state.pgActionLoading) return;
-    state = state.copyWith(pgActionLoading: true);
-    await PostgresService.startLocalService();
-    await scanPgServers();
-    state = state.copyWith(pgActionLoading: false);
+    try {
+      final problem = await action();
+      await scanPgServers();
+      return problem;
+    } finally {
+      state = state.copyWith(pgActionLoading: false);
+    }
   }
 }
 

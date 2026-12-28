@@ -55,7 +55,7 @@ void main() async {
   await windowManager.show();
 
   // Multi-instance: register this instance
-  await InstanceService.register();
+  await attempt('register this window', InstanceService.register);
   // TODO: re-enable tray when ready
   // final isTrayOwner = await InstanceService.tryAcquireTrayOwnership();
   // if (isTrayOwner) {
@@ -63,12 +63,15 @@ void main() async {
   // }
 
   // Start watching for IPC signals (quit_all for update signaling)
-  InstanceService.startWatching(
-    onShow: () async {
-      await windowManager.show();
-      await windowManager.focus();
-    },
-    onQuitAll: AppShutdown.run,
+  await attempt(
+    'watch for signals',
+    () => InstanceService.startWatching(
+      onShow: () async {
+        await windowManager.show();
+        await windowManager.focus();
+      },
+      onQuitAll: AppShutdown.run,
+    ),
   );
   AppShutdown.stopServers =
       container.read(runningServersProvider.notifier).stopAll;
@@ -78,16 +81,19 @@ void main() async {
   unawaited(StorageService.secureExistingConfig());
 
   // Watch config file for changes from other instances → reload all providers
-  StorageService.startConfigWatcher(() {
-    container.read(themeProvider.notifier).load();
-    container.read(localeProvider.notifier).load();
-    container.read(shortcutProvider.notifier).load();
-    container.read(odooProjectsProvider.notifier).reload();
-    container.read(otherProjectsProvider.notifier).reloadList();
-    container.read(profileProvider.notifier).refresh();
-    container.read(venvProvider.notifier).reload();
-    container.read(settingsProvider.notifier).reloadGitAccounts();
-  });
+  await attempt(
+    'watch the config',
+    () => StorageService.startConfigWatcher(() {
+      container.read(themeProvider.notifier).load();
+      container.read(localeProvider.notifier).load();
+      container.read(shortcutProvider.notifier).load();
+      container.read(odooProjectsProvider.notifier).reload();
+      container.read(otherProjectsProvider.notifier).reloadList();
+      container.read(profileProvider.notifier).refresh();
+      container.read(venvProvider.notifier).reload();
+      container.read(settingsProvider.notifier).reloadGitAccounts();
+    }),
+  );
 
   runApp(
     UncontrolledProviderScope(
@@ -97,28 +103,30 @@ void main() async {
   );
 }
 
+/// Runs a step of the start. Never throws: a full disk or a folder of another
+/// user must not keep the window from opening.
+@visibleForTesting
+Future<void> attempt(String what, FutureOr<Object?> Function() step) async {
+  try {
+    await step();
+  } catch (e, s) {
+    stderr.writeln('Cannot $what: $e');
+    stderr.writeln('$s');
+  }
+}
+
 /// Never throws: a bad value in the config (a port written as text) must not
 /// keep the window from opening. A preference that fails to load keeps its
 /// default; the projects screen shows its own error.
 @visibleForTesting
-Future<void> loadPreferences(ProviderContainer container) async {
-  Future<void> attempt(String name, Future<Object?> Function() load) async {
-    try {
-      await load();
-    } catch (e, s) {
-      stderr.writeln('Cannot load $name from the config: $e');
-      stderr.writeln('$s');
-    }
-  }
-
-  await Future.wait([
-    attempt('theme', container.read(themeProvider.notifier).load),
-    attempt('locale', container.read(localeProvider.notifier).load),
-    attempt('shortcuts', container.read(shortcutProvider.notifier).load),
-    attempt(
-        'Odoo projects', () => container.read(odooProjectsProvider.future)),
-  ]);
-}
+Future<void> loadPreferences(ProviderContainer container) => Future.wait([
+      attempt('load the theme', container.read(themeProvider.notifier).load),
+      attempt('load the locale', container.read(localeProvider.notifier).load),
+      attempt(
+          'load the shortcuts', container.read(shortcutProvider.notifier).load),
+      attempt('load the Odoo projects',
+          () => container.read(odooProjectsProvider.future)),
+    ]);
 
 class OdooAutoConfigApp extends ConsumerWidget {
   const OdooAutoConfigApp({super.key});

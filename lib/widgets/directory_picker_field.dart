@@ -52,7 +52,7 @@ class _DirectoryPickerFieldState extends State<DirectoryPickerField> {
         dialogTitle: widget.label,
       );
     }
-    if (path != null) {
+    if (path != null && mounted) {
       _controller.text = path;
       widget.onChanged(path);
     }
