@@ -66,6 +66,22 @@ void lockFolder(String dir, {String mode = '555'}) {
 
 void unlockFolder(String dir) => _chmod('755', dir);
 
+/// [dir] không còn ở chỗ cũ, hoặc với [file] thì ở đó giờ là một file. Hàm trả về đặt nó
+/// lại như trước.
+void Function() takeAway(String dir, {bool file = false}) {
+  Directory(dir).renameSync('$dir.away');
+  if (file) File(dir).writeAsStringSync('');
+  return () {
+    if (file) File(dir).deleteSync();
+    Directory('$dir.away').renameSync(dir);
+  };
+}
+
+/// Lỗi mà app nhận được khi chạy git trong một thư mục như vậy.
+Matcher noFolder({bool file = false}) => contains(file
+    ? 'ProcessException: Not a directory'
+    : 'ProcessException: No such file or directory');
+
 /// Script `sh` chạy được, thay cho một chương trình thật.
 String writeScript(String path, String body) {
   fill(p.dirname(path), {p.basename(path): '#!/bin/sh\n$body\n'});

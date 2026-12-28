@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
@@ -79,19 +78,9 @@ class _RepoGitPullDialogState extends State<RepoGitPullDialog> {
 
   Future<void> _runPullCurrent() async {
     final process = await startGit(['pull'], workingDir: widget.repoPath);
-    process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
+    final exitCode = await followProcess(process, (line) {
       if (mounted) _addLine(line);
     });
-    process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-      if (mounted) _addLine(line);
-    });
-    final exitCode = await process.exitCode;
     if (!mounted) return;
     if (exitCode == 0) {
       _addLine('\x1B[0;32m[+] ${context.l10n.gitPullDone}\x1B[0m');

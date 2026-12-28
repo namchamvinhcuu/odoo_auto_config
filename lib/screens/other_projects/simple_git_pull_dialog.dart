@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import 'package:odoo_auto_config/constants/app_constants.dart';
@@ -79,19 +77,9 @@ class _SimpleGitPullDialogState extends State<SimpleGitPullDialog> {
 
   Future<void> _runPullCurrent() async {
     final process = await startGit(['pull'], workingDir: widget.projectPath);
-    process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (mounted) _addLine(line);
-        });
-    process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (mounted) _addLine(line);
-        });
-    final exitCode = await process.exitCode;
+    final exitCode = await followProcess(process, (line) {
+      if (mounted) _addLine(line);
+    });
     if (!mounted) return;
     if (exitCode == 0) {
       _addLine('\x1B[0;32m[+] ${context.l10n.gitPullDone}\x1B[0m');

@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
@@ -177,6 +176,7 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
         .map((f) => f['change'] as GitFileChange)
         .toList();
     final message = _messageController.text.trim();
+    var committed = false;
 
     try {
       // Empty on a detached HEAD.
@@ -200,6 +200,7 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
         context.setDialogRunning(false);
         return;
       }
+      committed = true;
 
       if (_pushAfterCommit) {
         _addLine('\x1B[0;34m> git push\x1B[0m');
@@ -207,19 +208,9 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
           ['push'],
           workingDir: widget.repoPath,
         );
-        pushProcess.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
+        final pushExit = await followProcess(pushProcess, (line) {
           if (mounted) _addLine(line);
         });
-        pushProcess.stderr
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-          if (mounted) _addLine(line);
-        });
-        final pushExit = await pushProcess.exitCode;
         if (!mounted) return;
         if (pushExit == 0) {
           _addLine('\x1B[0;32m[+] Push done\x1B[0m');
@@ -228,19 +219,14 @@ class _RepoCommitDialogState extends State<RepoCommitDialog> {
               '\x1B[0;31m[-] Push failed (exit $pushExit)\x1B[0m');
         }
       }
-    } on HeadProblem catch (e) {
+    } catch (e) {
       if (!mounted) return;
       _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, e)}\x1B[0m');
-      setState(() => _running = false);
-      context.setDialogRunning(false);
-      return;
-    } catch (e) {
-      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
     }
     if (mounted) {
       setState(() {
         _running = false;
-        _done = true;
+        _done = committed;
       });
       context.setDialogRunning(false);
     }

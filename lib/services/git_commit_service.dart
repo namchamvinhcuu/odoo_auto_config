@@ -232,8 +232,17 @@ class GitCommitService {
     if (exitCode != 0) return failed(exitCode);
 
     final chosenPaths = _Paths(chosen.expand((e) => [e.path, '${e.path}/']));
+    var after = const <GitFileChange>[];
+    try {
+      final now = await GitStatusParser.load(root);
+      if (now.error != null) onOutput(now.error!);
+      after = now.changes;
+    } catch (e) {
+      // The commit exists: thrown on, the caller would make a second one.
+      onOutput('$e');
+    }
     return CommitOutcome(nestedRepos: nestedRepos, leftOut: [
-      for (final change in (await GitStatusParser.load(root)).changes)
+      for (final change in after)
         if (chosenPaths.contains(change.path) &&
             !nestedRepos.contains(change.path))
           change.path,

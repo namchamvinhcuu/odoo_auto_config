@@ -14,6 +14,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/services/git_pull_rebase_service.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/folders.dart';
+
 Future<ProcessResult> _gitRaw(List<String> args, String cwd) =>
     Process.run('git', args, workingDirectory: cwd);
 
@@ -378,6 +380,36 @@ void main() {
       expect(lines.any((l) => l.contains('�')), isTrue,
           reason: 'fixture: the malformed byte must reach the decoder');
     });
+
+    // Regression (step 13): a program that a hook leaves running keeps git's
+    // output open; pullRebase waited for it without a limit.
+    for (final conflict in [false, true]) {
+      test('a hook leaves a program running → waits about 2 s for it '
+          '(conflict: $conflict)', () async {
+        await _commitFile(fx.local, conflict ? 'README.md' : 'mine.txt',
+            'local\n', 'local edit');
+        await _commitFile(fx.other, 'README.md', 'remote\n', 'remote edit');
+        await _git(['push'], fx.other);
+        final ran = File(p.join(tmp.path, 'hook-ran'));
+        // Once only: `rebase --abort` may run hooks too.
+        writeScript(p.join(fx.local, '.git/hooks/post-checkout'),
+            "rm \"\$0\"; : > '${ran.path}'; sleep 9 &");
+        final clock = Stopwatch()..start();
+
+        final result = await GitPullRebaseService.pullRebase(fx.local,
+            onOutput: (_) {});
+
+        expect(clock.elapsed, lessThan(const Duration(seconds: 6)));
+        expect(ran.existsSync(), isTrue, reason: 'fixture: the hook must run');
+        expect(
+            result.outcome,
+            conflict
+                ? PullRebaseOutcome.aborted
+                : PullRebaseOutcome.success);
+        expect(
+            await GitPullRebaseService.isRebaseInProgress(fx.local), isFalse);
+      });
+    }
   });
 
   // Regression (review round 1): a conflicting merge-pull (`pull.ff=false`)

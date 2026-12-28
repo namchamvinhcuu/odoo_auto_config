@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
@@ -33,6 +32,11 @@ class _WorkspaceCommitDialogState extends State<WorkspaceCommitDialog> {
   bool _done = false;
   bool _pushAfterCommit = true;
 
+  /// Paths of the repos that a run committed, and of those with nothing left to
+  /// do: Commit pressed again after a failure must not do them a second time.
+  final _committed = <String>{};
+  final _finished = <String>{};
+
   @override
   void dispose() {
     _messageController.dispose();
@@ -41,6 +45,7 @@ class _WorkspaceCommitDialogState extends State<WorkspaceCommitDialog> {
   }
 
   void _addLine(String line) {
+    if (!mounted) return;
     if (line.contains('\r')) line = line.split('\r').last;
     if (line.trim().isEmpty) return;
     setState(() => _logLines.add(line));
@@ -62,47 +67,57 @@ class _WorkspaceCommitDialogState extends State<WorkspaceCommitDialog> {
     setState(() => _running = true);
     context.setDialogRunning(true);
     final l10n = context.l10n;
+    var failed = false;
     for (final repo in widget.repos) {
-      _addLine('\x1B[0;34m[*] Committing ${repo.name}...\x1B[0m');
-
-      final outcome = await GitCommitService.commit(
-        workingDir: repo.path,
-        message: message,
-        onOutput: _addLine,
-      );
-      commitResultLines(l10n, outcome).forEach(_addLine);
-      if (!outcome.committed) continue;
-
-      // git push (optional)
-      if (_pushAfterCommit) {
-        _addLine('\x1B[0;36m[>] Pushing ${repo.name}...\x1B[0m');
-        final pushProcess = await startGit(['push'], workingDir: repo.path);
-        pushProcess.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-          if (mounted) _addLine(line);
-        });
-        pushProcess.stderr
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-          if (mounted) _addLine(line);
-        });
-        final pushExit = await pushProcess.exitCode;
-        if (pushExit != 0) {
-          _addLine(
-              '\x1B[0;31m[-] Push failed for ${repo.name}\x1B[0m');
-        }
+      if (_finished.contains(repo.path) || _committed.contains(repo.path)) {
+        _addLine('\x1B[0;33m[!] ${l10n.gitCommitAlreadyDone(repo.name)}\x1B[0m');
       }
+      if (_finished.contains(repo.path)) continue;
+      if (_committed.contains(repo.path) && !_pushAfterCommit) continue;
+      try {
+        if (!_committed.contains(repo.path)) {
+          _addLine('\x1B[0;34m[*] Committing ${repo.name}...\x1B[0m');
+          final outcome = await GitCommitService.commit(
+            workingDir: repo.path,
+            message: message,
+            onOutput: _addLine,
+          );
+          commitResultLines(l10n, outcome).forEach(_addLine);
+          if (!outcome.committed) {
+            if (outcome.refusal == CommitRefusal.nothing) {
+              _finished.add(repo.path);
+            } else {
+              failed = true;
+            }
+            continue;
+          }
+          _committed.add(repo.path);
+        }
 
-      _addLine('\x1B[0;32m[+] ${repo.name}: committed\x1B[0m');
+        // git push (optional)
+        if (_pushAfterCommit) {
+          _addLine('\x1B[0;36m[>] Pushing ${repo.name}...\x1B[0m');
+          final pushProcess = await startGit(['push'], workingDir: repo.path);
+          final pushExit = await followProcess(pushProcess, _addLine);
+          if (pushExit == 0) {
+            _finished.add(repo.path);
+          } else {
+            _addLine(
+                '\x1B[0;31m[-] Push failed for ${repo.name}\x1B[0m');
+          }
+        }
+
+        _addLine('\x1B[0;32m[+] ${repo.name}: committed\x1B[0m');
+      } catch (e) {
+        failed = true;
+        _addLine('\x1B[0;31m[-] ${repo.name}: $e\x1B[0m');
+      }
     }
     widget.onDone();
     if (mounted) {
       setState(() {
         _running = false;
-        _done = true;
+        _done = !failed;
       });
       context.setDialogRunning(false);
     }

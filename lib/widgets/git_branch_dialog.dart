@@ -133,31 +133,15 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
   }
 
   Future<void> _checkout(String branch) async {
-    setState(() {
-      _switching = true;
-      _message = null;
-    });
-    context.setDialogRunning(true);
-    final result = await GitBranchService.switchBranch(widget.path, branch);
-    if (!mounted) return;
-    if (result.success) {
-      setState(() {
-        _current = branch;
-        _switching = false;
-        _message = result.output;
-        _isError = false;
-      });
-      context.setDialogRunning(false);
-      widget.onChanged(branch);
-      _loadBranches();
-    } else {
-      setState(() {
-        _switching = false;
-        _message = result.output;
-        _isError = true;
-      });
-      context.setDialogRunning(false);
-    }
+    final result = await _whileBusy(
+      () => GitBranchService.switchBranch(widget.path, branch),
+    );
+    if (result == null || !mounted) return;
+    _showResult(result);
+    if (!result.success) return;
+    setState(() => _current = branch);
+    widget.onChanged(branch);
+    await _loadBranches();
   }
 
   /// True when the branch has local commits that are not on the upstream yet
@@ -220,7 +204,7 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
     );
     if (input == null || !mounted) return;
 
-    try {
+    final result = await _whileBusy(() async {
       String? base;
       if (input.base.isEmpty || input.base == current) {
         // From HEAD. On a branch it must still be the one that was shown;
@@ -233,22 +217,21 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
             ? 'refs/heads/${input.base}'
             : 'refs/remotes/${input.base}';
       }
-      final result = await GitBranchService.createBranch(
+      return GitBranchService.createBranch(
         widget.path,
         input.name,
         baseBranch: base,
       );
-      if (!mounted) return;
-      setState(() {
-        if (result.success) _current = input.name;
-        _message = result.output;
-        _isError = !result.success;
-      });
-      if (result.success) widget.onChanged(input.name);
-    } catch (e) {
-      _showError(e);
+    });
+    if (!mounted) return;
+    if (result != null) {
+      _showResult(result);
+      if (result.success) {
+        setState(() => _current = input.name);
+        widget.onChanged(input.name);
+      }
     }
-    if (mounted) await _loadBranches();
+    await _loadBranches();
   }
 
   Future<void> _deleteBranch(String branch) async {
@@ -561,6 +544,20 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
       _showError(e);
     }
     if (mounted) await _loadBranches();
+  }
+
+  Future<void> _viewOnGithub() async {
+    final branch = _current;
+    try {
+      final url = await GitBranchService.getRemoteUrl(widget.path);
+      if (url == null) return;
+      final isDefault = branch == 'main' || branch == 'master';
+      await GitBranchService.openInBrowser(
+        isDefault ? url : '$url/tree/$branch',
+      );
+    } catch (e) {
+      _showError(e);
+    }
   }
 
   Future<void> _publishBranch(String branch) async {
@@ -894,17 +891,7 @@ class _GitBranchDialogState extends State<GitBranchDialog> {
           TextButton.icon(
             onPressed: _switching
                 ? null
-                : () async {
-                    final url = await GitBranchService.getRemoteUrl(
-                      widget.path,
-                    );
-                    if (url != null) {
-                      final branch = _current;
-                      final isDefault = branch == 'main' || branch == 'master';
-                      final target = isDefault ? url : '$url/tree/$branch';
-                      await GitBranchService.openInBrowser(target);
-                    }
-                  },
+                : _viewOnGithub,
             icon: const Icon(Icons.open_in_new, size: AppIconSize.md),
             label: Text(context.l10n.gitViewOnGithub),
           ),

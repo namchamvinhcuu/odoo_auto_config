@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import 'package:odoo_auto_config/constants/app_constants.dart';
@@ -116,21 +114,11 @@ class _SimpleGitPushDialogState extends State<SimpleGitPushDialog> {
       workingDir: widget.projectPath,
       shell: false,
     );
-    process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (mounted) _addLine(line);
-        });
     // git push reports progress AND rejection reasons on stderr — surface it
     // instead of leaving a silent failure.
-    process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (mounted) _addLine(line);
-        });
-    final exitCode = await process.exitCode;
+    final exitCode = await followProcess(process, (line) {
+      if (mounted) _addLine(line);
+    });
     if (branch != null && exitCode == 0) {
       await GitBranchService.rememberPublished(widget.projectPath, branch);
     }

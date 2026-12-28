@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
@@ -66,18 +65,9 @@ class _SelectivePullLogDialogState extends State<SelectivePullLogDialog> {
       _addLine('\x1B[0;34m> git pull ($repo)\x1B[0m');
       try {
         final process = await startGit(['pull'], workingDir: repoPath);
-        final stdout = process.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) { if (mounted) _addLine(line); });
-        final stderr = process.stderr
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) { if (mounted) _addLine(line); });
-        await process.exitCode;
-        await stdout.cancel();
-        await stderr.cancel();
-        final exitCode = await process.exitCode;
+        final exitCode = await followProcess(process, (line) {
+          if (mounted) _addLine(line);
+        });
         if (!mounted) return;
         if (exitCode == 0) {
           _addLine('\x1B[0;32m[+] $repo done\x1B[0m');

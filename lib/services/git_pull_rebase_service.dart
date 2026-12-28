@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -120,21 +119,7 @@ class GitPullRebaseService {
       ['pull', '--rebase', '--autostash'],
       workingDir: workingDir,
     );
-    // allowMalformed: a decode error here would skip the abort below and leave
-    // a conflicted run mid-rebase.
-    const decoder = Utf8Decoder(allowMalformed: true);
-    final stdoutDone = process.stdout
-        .transform(decoder)
-        .transform(const LineSplitter())
-        .listen(onOutput)
-        .asFuture();
-    final stderrDone = process.stderr
-        .transform(decoder)
-        .transform(const LineSplitter())
-        .listen(onOutput)
-        .asFuture();
-    final exitCode = await process.exitCode;
-    await Future.wait([stdoutDone, stderrDone]);
+    final exitCode = await followProcess(process, onOutput);
 
     if (exitCode == 0) {
       // Exit 0 does not mean clean: an autostash that conflicts on re-apply

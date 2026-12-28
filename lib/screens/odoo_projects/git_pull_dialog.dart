@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
@@ -77,13 +76,9 @@ class _GitPullDialogState extends State<GitPullDialog> {
         // the same way it would freeze a direct git call.
         environment: kGitEnvironment,
       );
-      process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
+      final exitCode = await followProcess(process, (line) {
         if (mounted) _addLine(line);
       });
-      process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-        if (mounted) _addLine(line);
-      });
-      final exitCode = await process.exitCode;
       if (!mounted) return;
       if (exitCode == 0) {
         _addLine('\x1B[0;32m[+] ${context.l10n.gitPullDone}\x1B[0m');

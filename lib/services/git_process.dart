@@ -76,17 +76,28 @@ Future<int> runGitWithInput(
     runInShell: false,
     environment: {...kGitEnvironment, ...environment},
   );
-  Future<void> read(Stream<List<int>> stream) => stream
-      .transform(const Utf8Decoder(allowMalformed: true))
-      .transform(const LineSplitter())
-      .forEach(onOutput);
-  final output = Future.wait([read(process.stdout), read(process.stderr)]);
+  final exitCode = followProcess(process, onOutput);
   try {
     process.stdin.add(utf8.encode(input));
     await process.stdin.close();
   } on IOException {
     // Git ended before it read everything; its exit code and output say why.
   }
+  return exitCode;
+}
+
+/// Hand over the output of [process] line by line. Returns the exit code only
+/// once all of it was handed over: a result line written right after
+/// `process.exitCode` can come before the last lines, or miss them.
+Future<int> followProcess(
+  Process process,
+  void Function(String line) onOutput,
+) async {
+  Future<void> read(Stream<List<int>> stream) => stream
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .transform(const LineSplitter())
+      .forEach(onOutput);
+  final output = Future.wait([read(process.stdout), read(process.stderr)]);
   final exitCode = await process.exitCode;
   // A program that a hook left running can keep the output open.
   await output.timeout(const Duration(seconds: 2), onTimeout: () => const []);

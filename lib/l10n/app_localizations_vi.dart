@@ -317,6 +317,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get gitCommitDone => 'Commit thành công!';
 
   @override
+  String gitCommitAlreadyDone(String name) {
+    return '$name: đã xong trong cửa sổ này. Muốn commit thay đổi mới hơn, hãy mở lại hộp thoại này.';
+  }
+
+  @override
   String gitCommitFailed(int code) {
     return 'Commit thất bại với mã thoát $code';
   }

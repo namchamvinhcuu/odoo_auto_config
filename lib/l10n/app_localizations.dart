@@ -640,6 +640,12 @@ abstract class AppLocalizations {
   /// **'Committed successfully!'**
   String get gitCommitDone;
 
+  /// No description provided for @gitCommitAlreadyDone.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}: already done in this window. To commit newer changes, open this dialog again.'**
+  String gitCommitAlreadyDone(String name);
+
   /// No description provided for @gitCommitFailed.
   ///
   /// In en, this message translates to:

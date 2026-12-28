@@ -57,16 +57,182 @@ void main() {
     await tester.tap(find.descendant(
         of: find.byType(CreateBranchDialog),
         matching: find.widgetWithText(FilledButton, 'Create')));
-    // Dialog không báo bận trong lúc git tạo nhánh, nên chờ câu trả lời của nó.
     await pumpUntil(
         tester,
         'kết quả tạo nhánh',
         () =>
             find.byType(CreateBranchDialog).evaluate().isEmpty &&
             (find.text('Created and switched to $name').evaluate().isNotEmpty ||
-                find.textContaining('Nothing was done').evaluate().isNotEmpty));
+                find.textContaining('Nothing was done').evaluate().isNotEmpty ||
+                find.textContaining('Exception').evaluate().isNotEmpty ||
+                find.textContaining('fatal: ').evaluate().isNotEmpty));
     await gitIdle(tester);
   }
+
+  testWidgets('a branch that git refuses to switch to or to create: still on '
+      'the old one', (tester) async {
+    await tester.runAsync(() async {
+      final repo = await GitRemote.withBranches();
+      repo.write('dev.txt', 'mine\n');
+      final before = await repo.everything();
+      await open(tester, repo, 'main');
+      await tester.tap(find.text('dev').first);
+      await gitIdle(tester);
+      expect(shownAsError(tester, 'would be overwritten'), isTrue);
+      expect(shownBranch(tester), 'main');
+
+      await tapAndSettle(tester, createButton());
+      await submit(tester, 'dev');
+      expect(shownAsError(tester, 'already exists'), isTrue);
+      expect(shownBranch(tester), 'main');
+      expect(changes, isEmpty);
+      expect(await repo.everything(), before);
+      await closeBranchDialog(tester);
+    });
+  });
+
+  // Regression test cho bug B-M1: repo biến mất lúc dialog đang mở, và dialog khóa mãi.
+  group('the folder is gone', () {
+    for (final file in [false, true]) {
+      testWidgets('switch to a branch (file: $file)', (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRemote.withBranches();
+          await open(tester, repo, 'main');
+          final back = takeAway(repo.root, file: file);
+          await tester.tap(find.text('dev').first);
+          await gitIdle(tester);
+          final reason = find.textContaining('ProcessException');
+          expect(tester.widget<Text>(reason).data, noFolder(file: file));
+          expect(shownAsError(tester, 'ProcessException'), isTrue);
+          expect(shownBranch(tester), 'main');
+          expect(changes, isEmpty);
+
+          back();
+          await tester.tap(find.text('dev').first);
+          await gitIdle(tester);
+          expect(shownAsError(tester, 'Switched to dev'), isFalse);
+          expect(await repo.head(), 'refs/heads/dev');
+          expect(shownBranch(tester), 'dev');
+          expect(changes, ['dev']);
+          await closeBranchDialog(tester);
+        });
+      });
+    }
+
+    testWidgets('create a branch', (tester) async {
+      await tester.runAsync(() async {
+        final repo = await GitRemote.withBranches();
+        await open(tester, repo, 'main');
+        await tapAndSettle(tester, createButton());
+        final back = takeAway(repo.root);
+        await submit(tester, 'new');
+        expect(shownAsError(tester, 'No such file or directory'), isTrue);
+        expect(shownBranch(tester), 'main');
+        expect(changes, isEmpty);
+
+        back();
+        await tapAndSettle(tester, createButton());
+        await submit(tester, 'new');
+        expect(shownAsError(tester, 'Created and switched to new'), isFalse);
+        expect(await repo.head(), 'refs/heads/new');
+        expect(changes, ['new']);
+        await closeBranchDialog(tester);
+      });
+    });
+
+    // Repo không có origin, nên không có gì để mở trong trình duyệt.
+    testWidgets('View on GitHub', (tester) async {
+      await tester.runAsync(() async {
+        final repo = await GitRepo.create(committed: {'a': '1\n'});
+        await open(tester, repo, 'main');
+        final back = takeAway(repo.root);
+        final button = find.text('View on GitHub');
+        await tester.tap(button);
+        await pumpUntil(
+            tester,
+            'lý do',
+            () => find
+                .textContaining('No such file or directory')
+                .evaluate()
+                .isNotEmpty);
+        expect(shownAsError(tester, 'No such file or directory'), isTrue);
+
+        back();
+        repo.takeCommands();
+        await tester.tap(button);
+        await pumpUntil(tester, 'git remote',
+            () => repo.takeCommands().any((line) => line.startsWith('remote ')));
+        await closeBranchDialog(tester);
+      });
+    });
+  });
+
+  group('while git works', () {
+    /// Bắt đầu việc [what], thứ sẽ chạy `git checkout`.
+    Future<void> start(WidgetTester tester, String what) async {
+      if (what == 'switch') {
+        await tester.tap(find.text('dev').first);
+      } else {
+        await tapAndSettle(tester, createButton());
+        await tester.enterText(find.byType(TextField), 'dev2');
+        await tester.pump();
+        await tester.tap(find.descendant(
+            of: find.byType(CreateBranchDialog),
+            matching: find.widgetWithText(FilledButton, 'Create')));
+      }
+    }
+
+    for (final what in ['switch', 'create']) {
+      testWidgets('$what: the dialog is locked', (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRemote.withBranches();
+          await open(tester, repo, 'main');
+          final git = repo.hold('checkout');
+          await start(tester, what);
+          await pumpUntil(
+              tester,
+              'checkout',
+              () =>
+                  git.reached &&
+                  find.byType(CreateBranchDialog).evaluate().isEmpty);
+          expect(
+              tester
+                  .widget<IconButton>(
+                      find.widgetWithIcon(IconButton, Icons.close))
+                  .onPressed,
+              isNull);
+          expect(tester.widget<FilledButton>(createButton()).enabled, isFalse);
+          git.release();
+          await gitIdle(tester);
+          await closeBranchDialog(tester);
+        });
+      });
+
+      for (final gone in [false, true]) {
+        testWidgets('$what: the dialog goes away (folder gone: $gone)',
+            (tester) async {
+          await tester.runAsync(() async {
+            final repo = await GitRemote.withBranches();
+            await open(tester, repo, 'main');
+            // `switch` hỏi show-ref trước, `create` hỏi symbolic-ref.
+            final git = repo.hold(!gone
+                ? 'checkout'
+                : what == 'switch'
+                    ? 'show-ref'
+                    : 'symbolic-ref');
+            await start(tester, what);
+            await dropGitDialog(tester, git,
+                meanwhile: gone ? () => takeAway(repo.root) : null);
+            expect(changes, isEmpty);
+            if (!gone) {
+              expect(await repo.head(),
+                  'refs/heads/${what == 'switch' ? 'dev' : 'dev2'}');
+            }
+          });
+        });
+      }
+    }
+  });
 
   group('the branch on screen', () {
     testWidgets('is the real one, and the caller hears about it',

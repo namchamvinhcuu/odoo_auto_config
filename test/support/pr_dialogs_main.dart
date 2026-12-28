@@ -8,9 +8,11 @@ import 'package:odoo_auto_config/screens/odoo_workspace/repo_create_pr_dialog.da
 import 'package:odoo_auto_config/screens/other_projects/create_pr_dialog.dart';
 
 import 'fake_gh.dart';
+import 'folders.dart';
 import 'git_dialogs.dart';
 import 'git_remote.dart';
 import 'git_repo.dart';
+import 'widget_io.dart';
 
 void main() {
   requireFakeGh();
@@ -46,7 +48,7 @@ void main() {
           expect(ghPrCalls(), [
             'pr create --base main --title work --body Merge `work` into `main`',
           ]);
-          // Dialog không chờ output của git và gh, nên nó có thể tới sau dòng này.
+          // Dialog không chờ output của gh, nên nó có thể tới sau dòng này.
           expect(gitLog(tester), contains('[+] Pull request created!'));
           expect(gitLog(tester), isNot(contains(startsWith('[-]'))));
         });
@@ -137,6 +139,113 @@ void main() {
           expect(gitLog(tester).single, contains('on branch "dev"'));
         });
       });
+
+      testWidgets('closing the question about unsaved work leaves it unlocked',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await open(tester);
+          repo.write('dirty', 'wip\n');
+          final before = await repo.everything();
+          // Hai lần, vì sau lần đầu vẫn phải bấm lại được.
+          for (var i = 0; i < 2; i++) {
+            await tester.tap(find.text('Create Pull Request'));
+            await pumpUntil(tester, 'câu hỏi',
+                () => find.text('Continue anyway').evaluate().isNotEmpty);
+            await tapAndSettle(tester, find.byTooltip('Close').last);
+            expect(find.text('Continue anyway'), findsNothing);
+          }
+          expect(await repo.everything(), before);
+          expect(ghPrCalls(), isEmpty);
+          await closeGitDialog(tester);
+        });
+      });
+
+      // Regression test cho bug B-M1: dialog khóa mãi, không nói lý do.
+      for (final file in [false, true]) {
+        testWidgets('opened without the folder (file: $file)', (tester) async {
+          await tester.runAsync(() async {
+            final repo = await GitRemote.withBranches();
+            takeAway(repo.root, file: file);
+            await openGitDialog(tester, dialog(repo.root));
+            expect(tester.widget<Text>(find.textContaining('Exception')).data,
+                noFolder(file: file));
+            expect(find.text('Create Pull Request'), findsNothing);
+            await closeGitDialog(tester);
+          });
+        });
+
+        testWidgets('the folder is gone when it starts (file: $file)',
+            (tester) async {
+          await tester.runAsync(() async {
+            final repo = await open(tester);
+            final back = takeAway(repo.root, file: file);
+            await create(tester);
+            expect(gitLog(tester),
+                [allOf(startsWith('[-] '), noFolder(file: file))]);
+            expect(ghPrCalls(), isEmpty);
+
+            back();
+            await create(tester);
+            expect(ghPrCalls(), hasLength(1));
+            expect(gitLog(tester), contains('[+] Pull request created!'));
+            await closeGitDialog(tester);
+          });
+        });
+      }
+
+      testWidgets('the folder is gone after the push', (tester) async {
+        await tester.runAsync(() async {
+          final repo = await open(tester);
+          repo.beforeGit('''
+[ "\$1" != push ] || {
+  '${repo.git}' "\$@"; mv '${repo.root}' '${repo.root}.away'; exit 0
+}''');
+          await create(tester);
+          expect(gitLog(tester).last, allOf(startsWith('[-] '), noFolder()));
+          expect(ghPrCalls(), isEmpty);
+          await closeGitDialog(tester);
+        });
+      });
+
+      testWidgets('all output of the push comes before what follows',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await open(tester);
+          repo.beforeGit(lateOutput('push'));
+          await create(tester);
+          expect(gitLog(tester),
+              containsAllInOrder([lateLine, '[~] Creating pull request...']));
+        });
+      });
+
+      for (final (command, gone) in [
+        ('branch', true), // lúc đang mở
+        ('status', true),
+        ('symbolic-ref', false),
+        ('push', false),
+        ('push', true),
+      ]) {
+        testWidgets('goes away during git $command (folder gone: $gone)',
+            (tester) async {
+          await tester.runAsync(() async {
+            final repo = await GitRemote.withBranches();
+            await repo.run(['checkout', '-q', 'work']);
+            await repo.commit({'b': '1\n'});
+            final HeldGit git;
+            if (command == 'branch') {
+              git = repo.hold(command);
+              await startGitDialog(tester, dialog(repo.root));
+            } else {
+              await openGitDialog(tester, dialog(repo.root));
+              git = repo.hold(command);
+              await tester.tap(find.text('Create Pull Request'));
+            }
+            await dropGitDialog(tester, git,
+                meanwhile: gone ? () => takeAway(repo.root) : null);
+            expect(ghPrCalls(), isEmpty);
+          });
+        });
+      }
     });
   });
 }

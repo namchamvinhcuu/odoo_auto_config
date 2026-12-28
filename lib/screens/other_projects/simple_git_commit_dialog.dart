@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import 'package:odoo_auto_config/constants/app_constants.dart';
@@ -177,6 +175,7 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
         .map((f) => f['change'] as GitFileChange)
         .toList();
     final message = _messageController.text.trim();
+    var committed = false;
 
     try {
       // Empty on a detached HEAD.
@@ -200,6 +199,7 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
         context.setDialogRunning(false);
         return;
       }
+      committed = true;
 
       // Optional push
       if (_pushAfterCommit) {
@@ -208,19 +208,9 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
           ['push'],
           workingDir: widget.projectPath,
         );
-        pushProcess.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-              if (mounted) _addLine(line);
-            });
-        pushProcess.stderr
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-              if (mounted) _addLine(line);
-            });
-        final pushExit = await pushProcess.exitCode;
+        final pushExit = await followProcess(pushProcess, (line) {
+          if (mounted) _addLine(line);
+        });
         if (!mounted) return;
         if (pushExit == 0) {
           _addLine('\x1B[0;32m[+] Push done\x1B[0m');
@@ -228,19 +218,14 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
           _addLine('\x1B[0;31m[-] Push failed (exit $pushExit)\x1B[0m');
         }
       }
-    } on HeadProblem catch (e) {
+    } catch (e) {
       if (!mounted) return;
       _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, e)}\x1B[0m');
-      setState(() => _running = false);
-      context.setDialogRunning(false);
-      return;
-    } catch (e) {
-      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
     }
     if (mounted) {
       setState(() {
         _running = false;
-        _done = true;
+        _done = committed;
       });
       context.setDialogRunning(false);
     }

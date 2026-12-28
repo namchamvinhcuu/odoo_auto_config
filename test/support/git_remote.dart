@@ -11,6 +11,24 @@ import 'package:path/path.dart' as p;
 import 'folders.dart';
 import 'git_repo.dart';
 
+/// Cho [GitRemote.beforeGit]: `git [command]` xong ngay, còn [lateLine] tới sau đó. Dòng
+/// này không phải UTF-8 và không có ký tự xuống dòng.
+String lateOutput(String command) => '''
+[ "\$1" != '$command' ] || { (sleep 0.4; printf 'late \\377' >&2) & exit 0; }''';
+
+const lateLine = 'late \uFFFD';
+
+/// Một lệnh git đang bị giữ lại, xem [GitRemote.hold].
+class HeldGit {
+  HeldGit._(this._dir);
+
+  final String _dir;
+
+  bool get reached => File(p.join(_dir, 'reached')).existsSync();
+
+  void release() => fill(_dir, {'go': ''});
+}
+
 extension GitRemote on GitRepo {
   String remotePath([String name = 'origin']) => p.join(temp, '$name.git');
 
@@ -125,6 +143,22 @@ extension GitRemote on GitRepo {
           writeScript(p.join(temp, 'broken', 'git'), '''
 [ "\$1" != '$command' ] || { echo '$reason' >&2; exit 128; }
 exec '$git' "\$@"'''));
+
+  /// Từ giờ, trước mỗi lệnh git của app là [body] (`sh`, với tham số của git).
+  void beforeGit(String body) => GitService.debugOverrideCachedGitPath(
+      writeScript(p.join(temp, 'before', 'git'), "$body\nexec '$git' \"\$@\""));
+
+  /// Từ giờ `git [command]` của app đứng chờ trước khi làm gì, tới [HeldGit.release].
+  HeldGit hold(String command) {
+    final held = HeldGit._(p.join(temp, 'held'));
+    fill(temp, {'held/.keep': ''});
+    beforeGit('''
+[ "\$1" != '$command' ] || {
+  : > '${held._dir}/reached'
+  while [ -d '${held._dir}' ] && [ ! -e '${held._dir}/go' ]; do sleep 0.02; done
+}''');
+    return held;
+  }
 
   /// Hook `sh` của repo này.
   void hook(String name, String body) =>

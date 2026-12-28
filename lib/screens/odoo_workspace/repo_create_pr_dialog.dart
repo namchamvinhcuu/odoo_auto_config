@@ -44,6 +44,7 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
   bool _ghAuthed = false;
   bool _ghNativeAuth = false;
   bool _noChanges = false;
+  String? _loadError;
   String? _token;
   String _baseBranch = 'main';
   List<String> _remoteBranches = [];
@@ -81,6 +82,18 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
   }
 
   Future<void> _checkGh() async {
+    try {
+      await _loadForm();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadForm() async {
     final result = await PlatformService.runGh(['--version']);
     final installed = result.exitCode == 0;
 
@@ -173,22 +186,28 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
     });
   }
 
-  /// `gh` makes the pull request from the branch that is checked out. When it is
-  /// not the one on screen, says so and ends the run.
-  Future<bool> _isOnShownBranch() async {
+  /// `gh` makes the pull request from the branch that is checked out: throws when
+  /// that is not the one on screen.
+  Future<void> _requireShownBranch() =>
+      GitBranchService.requireHead(widget.repoPath, widget.currentBranch);
+
+  Future<void> _createPR() async {
     try {
-      await GitBranchService.requireHead(widget.repoPath, widget.currentBranch);
-      return mounted;
+      await _pushAndCreate();
     } catch (e) {
-      if (!mounted) return false;
-      _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, e)}\x1B[0m');
-      setState(() => _running = false);
-      context.setDialogRunning(false);
-      return false;
+      _stop(e);
     }
   }
 
-  Future<void> _createPR() async {
+  /// [error] ended the run: say why and unlock the dialog.
+  void _stop(Object error) {
+    if (!mounted) return;
+    _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, error)}\x1B[0m');
+    setState(() => _running = false);
+    context.setDialogRunning(false);
+  }
+
+  Future<void> _pushAndCreate() async {
     final title = _titleController.text.trim();
     if (title.isEmpty) return;
 
@@ -249,7 +268,8 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
       context.setDialogRunning(true);
     }
 
-    if (!await _isOnShownBranch()) return;
+    await _requireShownBranch();
+    if (!mounted) return;
 
     // Push first
     _addLine(
@@ -259,19 +279,9 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
       workingDir: widget.repoPath,
       shell: false,
     );
-    push.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
+    final pushExit = await followProcess(push, (line) {
       if (mounted) _addLine(line);
     });
-    push.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-      if (mounted) _addLine(line);
-    });
-    final pushExit = await push.exitCode;
     if (pushExit != 0) {
       if (mounted) {
         _addLine('\x1B[0;31m[-] Push failed\x1B[0m');
@@ -286,7 +296,8 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
     );
 
     // Create PR. The push may have taken a while.
-    if (!await _isOnShownBranch()) return;
+    await _requireShownBranch();
+    if (!mounted) return;
     _addLine('\x1B[0;33m[~] Creating pull request...\x1B[0m');
     final args = [
       'pr',
@@ -376,6 +387,8 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
           children: [
             if (_loading)
               const Center(child: CircularProgressIndicator())
+            else if (_loadError != null)
+              Text(_loadError!, style: const TextStyle(color: Colors.red))
             else if (!_ghInstalled)
               Column(
                 children: [

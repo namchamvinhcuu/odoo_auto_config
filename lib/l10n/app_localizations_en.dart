@@ -317,6 +317,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gitCommitDone => 'Committed successfully!';
 
   @override
+  String gitCommitAlreadyDone(String name) {
+    return '$name: already done in this window. To commit newer changes, open this dialog again.';
+  }
+
+  @override
   String gitCommitFailed(int code) {
     return 'Commit failed with exit code $code';
   }

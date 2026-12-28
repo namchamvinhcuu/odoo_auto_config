@@ -7,6 +7,7 @@ import 'package:odoo_auto_config/l10n/app_localizations.dart';
 import 'package:odoo_auto_config/widgets/git_branch_dialog.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 
+import 'git_remote.dart';
 import 'widget_io.dart';
 
 /// App tối thiểu. Chữ nhỏ lại, vì font của test rộng hơn font thật.
@@ -31,6 +32,13 @@ void bigScreen(WidgetTester tester) {
 /// Mở [dialog] và chờ nó làm xong.
 Future<void> openGitDialog(WidgetTester tester, Widget dialog,
     {String locale = 'en'}) async {
+  await startGitDialog(tester, dialog, locale: locale);
+  await gitIdle(tester);
+}
+
+/// Mở [dialog], không chờ.
+Future<void> startGitDialog(WidgetTester tester, Widget dialog,
+    {String locale = 'en'}) async {
   bigScreen(tester);
   await tester.pumpWidget(gitApp(
       locale: locale,
@@ -42,7 +50,26 @@ Future<void> openGitDialog(WidgetTester tester, Widget dialog,
         ),
       )));
   await tester.tap(find.text('open'));
-  await gitIdle(tester);
+}
+
+/// Đóng dialog đang mở bằng nút của nó, tức là nó không còn khóa.
+Future<void> closeGitDialog(WidgetTester tester) async {
+  await tapAndSettle(tester, find.byTooltip('Close'));
+  expect(find.byType(AlertDialog), findsNothing);
+}
+
+/// Màn hình có dialog biến mất khi [git] của nó còn đang chạy. [meanwhile] rồi mới tới
+/// phần còn lại của git; sau đó dialog không được đụng tới màn hình nữa.
+Future<void> dropGitDialog(WidgetTester tester, HeldGit git,
+    {void Function()? meanwhile}) async {
+  await pumpUntil(tester, 'git bắt đầu', () => git.reached);
+  await tester.pumpWidget(const SizedBox());
+  meanwhile?.call();
+  git.release();
+  // Đủ để dialog làm nốt, và để lỗi của nó tới được test.
+  await Future<void>.delayed(const Duration(milliseconds: 700));
+  await tester.pump();
+  expect(tester.takeException(), isNull);
 }
 
 /// Chờ tới khi không dialog nào còn bận.

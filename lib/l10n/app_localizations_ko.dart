@@ -313,6 +313,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get gitCommitDone => '커밋 성공!';
 
   @override
+  String gitCommitAlreadyDone(String name) {
+    return '$name: 이 창에서 이미 처리되었습니다. 새 변경 사항을 커밋하려면 이 대화 상자를 다시 여세요.';
+  }
+
+  @override
   String gitCommitFailed(int code) {
     return '커밋이 종료 코드 $code(으)로 실패했습니다';
   }

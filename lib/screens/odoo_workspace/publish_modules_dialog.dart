@@ -233,6 +233,7 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
         _gitToken = await StorageService.getDefaultGitToken() ?? '';
       }
 
+      if (!mounted) return;
       // Validate
       if (_gitOrg.isEmpty ||
           _gitOrg == 'YOUR_ORGANIZATION') {
@@ -273,12 +274,14 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
         }
       }
       modules.sort();
+      if (!mounted) return;
 
       setState(() {
         _modules = modules;
         _scanning = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _scanning = false;
         _error = e.toString();
@@ -287,6 +290,7 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
   }
 
   void _addLog(String text, {Color color = Colors.white70}) {
+    if (!mounted) return;
     setState(() {
       _logSpans.add(TextSpan(
         text: '$text\n',
@@ -327,22 +331,22 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
       _addLog(l10n.publishModulesCreatingRepo(name),
           color: Colors.cyan);
 
-      // 1. Create .gitignore if missing
-      final gitignoreFile = File(p.join(modulePath, '.gitignore'));
-      if (!await gitignoreFile.exists()) {
-        await gitignoreFile.writeAsString(_odooGitignore);
-        _addLog('  [+] .gitignore', color: Colors.green);
-      }
-
-      // 2. Create README.md if missing
-      final readmeFile = File(p.join(modulePath, 'README.md'));
-      if (!await readmeFile.exists()) {
-        await readmeFile.writeAsString('# $name\n');
-        _addLog('  [+] README.md', color: Colors.green);
-      }
-
-      // 3. Create GitHub repo via API
       try {
+        // 1. Create .gitignore if missing
+        final gitignoreFile = File(p.join(modulePath, '.gitignore'));
+        if (!await gitignoreFile.exists()) {
+          await gitignoreFile.writeAsString(_odooGitignore);
+          _addLog('  [+] .gitignore', color: Colors.green);
+        }
+
+        // 2. Create README.md if missing
+        final readmeFile = File(p.join(modulePath, 'README.md'));
+        if (!await readmeFile.exists()) {
+          await readmeFile.writeAsString('# $name\n');
+          _addLog('  [+] README.md', color: Colors.green);
+        }
+
+        // 3. Create GitHub repo via API
         // dart:io, not a curl child process: the token must not be in argv.
         final result = await GitHubApi.createOrgRepo(
           token: _gitToken,

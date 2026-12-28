@@ -1,5 +1,6 @@
 // `runGitWithInput` với một script thay cho git: input, môi trường và output phải tới nơi
-// nguyên vẹn, và app không bị treo hay lỗi khi git kết thúc sớm.
+// nguyên vẹn, và app không bị treo hay lỗi khi git kết thúc sớm. Kèm `followProcess`, thứ
+// mọi dialog git dùng để đọc output.
 
 import 'dart:convert';
 import 'dart:io';
@@ -93,5 +94,50 @@ void main() {
     final root = _git('');
     File('$root/git').deleteSync();
     await expectLater(_run(root), throwsA(isA<ProcessException>()));
+  });
+
+  group('followProcess', () {
+    /// Chạy [script], trả về những gì đã được giao lúc có exit code.
+    Future<({int exitCode, List<String> lines, Duration took})> follow(
+        String script) async {
+      final process = await Process.start('/bin/sh', ['-c', script]);
+      final lines = <String>[];
+      final clock = Stopwatch()..start();
+      final exitCode = await followProcess(process, lines.add);
+      return (
+        exitCode: exitCode,
+        lines: List.of(lines),
+        took: clock.elapsed,
+      );
+    }
+
+    test('all lines of both outputs come before the exit code', () async {
+      final result = await follow('i=0; while [ \$i -lt 5000 ]; do '
+          'echo "out \$i"; echo "err \$i" >&2; i=\$((i+1)); done; '
+          r'printf "last \377"; printf "last err" >&2; exit 7');
+      expect(result.exitCode, 7);
+      expect(result.lines.where((l) => l.startsWith('out ')),
+          [for (var i = 0; i < 5000; i++) 'out $i']);
+      expect(result.lines.where((l) => l.startsWith('err ')),
+          [for (var i = 0; i < 5000; i++) 'err $i']);
+      expect(result.lines, containsAll(['last \uFFFD', 'last err']));
+      expect(result.lines, hasLength(10002));
+    });
+
+    for (final stream in ['1', '2']) {
+      test('waits for output $stream after the end, but not for long', () async {
+        final late = await follow('(sleep 1; echo late >&$stream) & exit 3');
+        expect(late.lines, ['late']);
+        expect(late.exitCode, 3);
+
+        // Như một chương trình mà hook để chạy tiếp.
+        final open = await follow(
+            'echo done >&$stream; sleep 8 >&$stream & exit 4');
+        expect(open.lines, ['done']);
+        expect(open.exitCode, 4);
+        expect(open.took, greaterThan(const Duration(milliseconds: 1500)));
+        expect(open.took, lessThan(const Duration(seconds: 5)));
+      });
+    }
   });
 }

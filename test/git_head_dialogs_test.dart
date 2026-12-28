@@ -18,9 +18,11 @@ import 'package:odoo_auto_config/screens/other_projects/switch_branch_dialog.dar
 import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/widgets/git_error_text.dart';
 
+import 'support/folders.dart';
 import 'support/git_dialogs.dart';
 import 'support/git_remote.dart';
 import 'support/git_repo.dart';
+import 'support/widget_io.dart';
 
 String _switched(String actual, String expected) =>
     'Nothing was done: this repo is now on branch "$actual", not on '
@@ -149,8 +151,7 @@ void main() {
           await openGitDialog(tester, dialog(repo, shown));
           expect((await repo.remoteRefs())['refs/heads/main'],
               await repo.sha('main'));
-          // Dialog không chờ output của git, nên nó có thể tới sau dòng này.
-          expect(gitLog(tester), contains(contains('Pushed!')));
+          expect(gitLog(tester).last, contains('Pushed!'));
           expect(gitLog(tester), isNot(contains(startsWith('[-]'))));
         });
       });
@@ -206,7 +207,7 @@ void main() {
   group('GitActionDialog', () {
     Future<List<String>> run(
         WidgetTester tester, String action, List<RepoInfo> repos,
-        {String? branch}) async {
+        {String? branch, VoidCallback? onDone}) async {
       await openGitDialog(
           tester,
           GitActionDialog(
@@ -214,9 +215,194 @@ void main() {
               repos: repos,
               action: action,
               branch: branch,
-              onDone: () {}));
+              onDone: onDone ?? () {}));
       return gitLog(tester);
     }
+
+    /// Repo có việc để [action] làm, và câu hỏi việc đó đã xong chưa.
+    Future<(GitRepo, Future<bool> Function())> pending(String action) async {
+      final repo = await GitRemote.withBranches();
+      switch (action) {
+        case 'pull':
+          final latest = await repo.commitOnRemote('main', {'b': '1\n'});
+          return (repo, () async => await repo.sha('main') == latest);
+        case 'push':
+          await repo.commit({'b': '1\n'});
+        case 'publish':
+          await repo.run(['checkout', '-q', '-b', 'new']);
+        case 'switch':
+          return (repo, () async => await repo.head() == 'refs/heads/dev');
+      }
+      final branch = await repo.head();
+      return (
+        repo,
+        () async => (await repo.remoteRefs())[branch] == await repo.sha(branch)
+      );
+    }
+
+    // Regression test cho bug B-M1: một repo hỏng làm dialog khóa mãi, và các repo sau
+    // không được làm.
+    for (final (action, command, file) in [
+      ('pull', 'pull', false),
+      ('push', 'push', true),
+      ('switch', 'checkout', false),
+      ('publish', 'push', true),
+    ]) {
+      final shown = action == 'publish' ? 'new' : 'main';
+
+      testWidgets('$action: the first repo is gone, the others are done',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repos = [for (var i = 0; i < 3; i++) await pending(action)];
+          takeAway(repos[0].$1.root, file: file);
+          var done = 0;
+          final log = await run(
+              tester,
+              action,
+              [
+                for (final (i, (repo, _)) in repos.indexed)
+                  _info(repo, 'repo$i', shown),
+              ],
+              branch: 'dev',
+              onDone: () => done++);
+          expect(log.where((line) => line.startsWith('[-]')), [
+            allOf(startsWith('[-] repo0: '), noFolder(file: file)),
+          ]);
+          expect(await repos[1].$2(), isTrue);
+          expect(await repos[2].$2(), isTrue);
+          expect(log.last, startsWith('[+] repo2: '));
+          expect(done, 1);
+          await closeGitDialog(tester);
+        });
+      });
+
+      testWidgets('$action: the dialog goes away while git runs',
+          (tester) async {
+        await tester.runAsync(() async {
+          final (gone, _) = await pending(action);
+          takeAway(gone.root);
+          final (repo, isDone) = await pending(action);
+          final git = repo.hold(command);
+          var done = 0;
+          await startGitDialog(
+              tester,
+              GitActionDialog(
+                  title: 't',
+                  repos: [
+                    _info(repo, 'repo', shown),
+                    _info(gone, 'gone', shown),
+                  ],
+                  action: action,
+                  branch: 'dev',
+                  onDone: () => done++));
+          await dropGitDialog(tester, git);
+          expect(done, 1);
+          expect(await isDone(), isTrue);
+        });
+      });
+    }
+
+    for (final (action, button) in [
+      ('pull', 'Pull (rebase) (3)'),
+      ('push', 'Pull (rebase) & push (3)'),
+    ]) {
+      testWidgets('rebase after $action: the first repo is gone, the others are '
+          'done', (tester) async {
+        await tester.runAsync(() async {
+          final repos = [
+            for (var i = 0; i < 3; i++) await GitRemote.withBranches(),
+          ];
+          for (final repo in repos) {
+            await repo.run(['config', 'pull.ff', 'only']);
+            await repo.commitOnRemote('main', {'b': '1\n'});
+            await repo.commit({'c': '1\n'});
+          }
+          var done = 0;
+          await run(
+              tester,
+              action,
+              [
+                for (final (i, repo) in repos.indexed)
+                  _info(repo, 'repo$i', 'main'),
+              ],
+              onDone: () => done++);
+          takeAway(repos[0].root);
+          final before = gitLog(tester).length;
+          await tester.tap(find.text(button));
+          await gitIdle(tester);
+          final log = gitLog(tester).skip(before);
+          expect(log.where((line) => line.startsWith('[-]')),
+              [allOf(startsWith('[-] repo0: '), noFolder())]);
+          for (final repo in repos.skip(1)) {
+            // Commit của mình giờ nằm trên commit của remote; push thì đưa nó lên.
+            expect((await repo.remoteRefs())['refs/heads/main'],
+                await repo.sha(action == 'push' ? 'main' : 'main~'));
+          }
+          expect(done, 2);
+          await closeGitDialog(tester);
+        });
+      });
+    }
+
+    // Regression test cho bug m-7: màn hình nạp lại `RepoInfo` sau lần push bị từ chối.
+    testWidgets('a reload does not change which branch may be rebased',
+        (tester) async {
+      await tester.runAsync(() async {
+        final repo = await GitRemote.withBranches();
+        for (final branch in ['work', 'main']) {
+          await repo.commitOnRemote(branch, {'b': '$branch\n'});
+          await repo.run(['checkout', '-q', branch]);
+          await repo.commit({'c': '$branch\n'});
+        }
+        final info = _info(repo, 'r', 'main');
+        await run(tester, 'push', [info]);
+        await repo.run(['checkout', '-q', 'work']);
+        info.branch = 'work';
+        final before = await repo.everything();
+        await tester.tap(find.text('Pull (rebase) & push (1)'));
+        await gitIdle(tester);
+        expect(await repo.everything(), before);
+        expect(gitLog(tester).last, '[-] r: ${_switched('work', 'main')}');
+      });
+    });
+
+    testWidgets('publish stays with the branch that was shown', (tester) async {
+      await tester.runAsync(() async {
+        final (first, isDone) = await pending('publish');
+        // Chỉ `rememberPublished` làm git ở đây biết nhánh vừa push.
+        await first.run([
+          'config', 'remote.origin.fetch', //
+          '+refs/heads/main:refs/remotes/origin/main',
+        ]);
+        final (second, secondIsDone) = await pending('publish');
+        final infos = [
+          _info(first, 'first', 'new'),
+          _info(second, 'second', 'new'),
+        ];
+        final git = second.hold('push');
+        await startGitDialog(
+            tester,
+            GitActionDialog(
+                title: 't', repos: infos, action: 'publish', onDone: () {}));
+        await pumpUntil(tester, 'push', () => git.reached);
+        for (final info in infos) {
+          info.branch = 'dev';
+        }
+        git.release();
+        await gitIdle(tester);
+
+        expect(gitLog(tester).where((line) => line.startsWith('[')), [
+          '[>] Publishing first (new)...',
+          '[+] first: published',
+          '[>] Publishing second (new)...',
+          '[+] second: published',
+        ]);
+        expect(await isDone(), isTrue);
+        expect(await secondIsDone(), isTrue);
+        expect((await first.refs())['refs/remotes/origin/new'],
+            await first.sha('new'));
+      });
+    });
 
     testWidgets('push skips a repo that is on another branch', (tester) async {
       await tester.runAsync(() async {

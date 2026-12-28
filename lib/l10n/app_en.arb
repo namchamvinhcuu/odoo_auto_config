@@ -106,6 +106,8 @@
   "gitCommitMessageHint": "Describe your changes...",
   "gitCommitNoChanges": "No changes to commit",
   "gitCommitDone": "Committed successfully!",
+  "gitCommitAlreadyDone": "{name}: already done in this window. To commit newer changes, open this dialog again.",
+  "@gitCommitAlreadyDone": { "placeholders": { "name": { "type": "String" } } },
   "gitCommitFailed": "Commit failed with exit code {code}",
   "@gitCommitFailed": { "placeholders": { "code": { "type": "int" } } },
   "gitCommitConflicts": "Nothing committed, these files still have a conflict: {files}. Resolve it and tick them, or run git add on them in a terminal.",
