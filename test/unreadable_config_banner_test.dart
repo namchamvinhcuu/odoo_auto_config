@@ -10,7 +10,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/l10n/app_localizations.dart';
@@ -27,6 +26,7 @@ import 'package:path/path.dart' as p;
 
 import 'support/home_io.dart';
 import 'support/redirect_config_io.dart';
+import 'support/widget_io.dart';
 
 class _FakeDockerStatusNotifier extends DockerStatusNotifier {
   _FakeDockerStatusNotifier(this.status);
@@ -85,18 +85,7 @@ void main() {
   final saveBanner =
       find.descendant(of: find.byType(SaveErrorBanner), matching: banner);
 
-  setUpAll(() async {
-    TestWidgetsFlutterBinding.ensureInitialized();
-    // Font mặc định của test rộng gần gấp đôi chữ thật, đo overflow sẽ sai.
-    final fonts = p.join(Platform.environment['FLUTTER_ROOT']!, 'bin', 'cache',
-        'artifacts', 'material_fonts');
-    final roboto = FontLoader('Roboto');
-    for (final weight in ['Regular', 'Medium', 'Bold']) {
-      final bytes = File(p.join(fonts, 'Roboto-$weight.ttf')).readAsBytesSync();
-      roboto.addFont(Future.value(ByteData.sublistView(bytes)));
-    }
-    await roboto.load();
-  });
+  setUpAll(loadRoboto);
 
   void resetReports() {
     StorageService.resetUnreadableConfig();

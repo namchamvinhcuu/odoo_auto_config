@@ -13,8 +13,12 @@ import 'folders.dart';
 
 /// Chạy `support/[file]`, nơi có đúng [rows] test, hoặc chỉ [group] của nó. [script] là phần trả lời của `gh`;
 /// `$root` trong đó là thư mục tạm [fakeGhRoot]. Một test thay nó bằng [ghAnswers].
-Future<void> runWithFakeGh(String file,
-    {required int rows, required String script, String? group}) async {
+/// Trả về thư mục đó, còn tới hết test.
+Future<String> runWithFakeGh(String file,
+    {required int rows,
+    required String script,
+    String? group,
+    Map<String, String> environment = const {}}) async {
   final temp = Directory.systemTemp.createTempSync('fake_gh_');
   addTearDown(() => temp.deleteSync(recursive: true));
   final root = temp.resolveSymbolicLinksSync();
@@ -36,6 +40,7 @@ $script''');
       p.join('test', 'support', file),
     ],
     environment: {
+      ...environment,
       'HOME': p.join(root, 'home'),
       'OAC_GH_ROOT': root,
       'PATH': '${p.join(root, 'bin')}:${Platform.environment['PATH']}',
@@ -55,6 +60,7 @@ $script''');
   await Future.wait(read);
   expect(code, 0, reason: output.join('\n'));
   expect(output, contains(endsWith('+$rows: All tests passed!')));
+  return root;
 }
 
 /// App tìm `gh` ở vài chỗ cố định trước, rồi mới tới PATH: ở đây không chỗ nào có.

@@ -172,6 +172,9 @@ class ObservedFile extends Fake implements File {
   }
 
   @override
+  Future<int> length() => _real.length();
+
+  @override
   Future<RandomAccessFile> open({FileMode mode = FileMode.read}) =>
       _real.open(mode: mode);
 

@@ -110,6 +110,23 @@ class AppLocalizationsEn extends AppLocalizations {
       'Failed to install update. Please try again.';
 
   @override
+  String get updateCheckFailed =>
+      'Could not check for updates. Check the network and try again.';
+
+  @override
+  String updateConfirm(String version) {
+    return 'Version $version is downloaded now. Then all windows of this app close, the Odoo servers started from it stop, and the app opens again. Finish or cancel running work (installs, database restores) in every window first.';
+  }
+
+  @override
+  String updateConfirmPortable(String version) {
+    return 'Version $version is downloaded now. Then all windows of this app close and the Odoo servers started from it stop. Wait a few seconds and open the app again yourself. Finish or cancel running work (installs, database restores) in every window first.';
+  }
+
+  @override
+  String get updateOpenReleasePage => 'Open download page';
+
+  @override
   String get install => 'Install';
 
   @override

@@ -107,6 +107,22 @@ class AppLocalizationsKo extends AppLocalizations {
   String get updateInstallFailed => '업데이트 설치에 실패했습니다. 다시 시도해 주세요.';
 
   @override
+  String get updateCheckFailed => '업데이트를 확인할 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.';
+
+  @override
+  String updateConfirm(String version) {
+    return '버전 $version을(를) 다운로드합니다. 그런 다음 이 앱의 모든 창이 닫히고, 앱에서 시작한 Odoo 서버가 중지된 후 앱이 다시 열립니다. 먼저 모든 창에서 진행 중인 작업(설치, 데이터베이스 복원)을 완료하거나 취소하세요.';
+  }
+
+  @override
+  String updateConfirmPortable(String version) {
+    return '버전 $version을(를) 다운로드합니다. 그런 다음 이 앱의 모든 창이 닫히고 앱에서 시작한 Odoo 서버가 중지됩니다. 몇 초 기다린 후 앱을 직접 다시 여세요. 먼저 모든 창에서 진행 중인 작업(설치, 데이터베이스 복원)을 완료하거나 취소하세요.';
+  }
+
+  @override
+  String get updateOpenReleasePage => '다운로드 페이지 열기';
+
+  @override
   String get install => '설치';
 
   @override

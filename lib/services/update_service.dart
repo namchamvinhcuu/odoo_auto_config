@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:odoo_auto_config/generated/version.dart';
 import 'package:odoo_auto_config/services/app_shutdown.dart';
 import 'package:odoo_auto_config/services/instance_service.dart';
+import 'package:odoo_auto_config/services/update_installer.dart';
 
 class UpdateInfo {
   final String latestVersion;
@@ -12,6 +15,7 @@ class UpdateInfo {
   final String? downloadUrl;
   final String? releaseUrl;
   final String? assetName;
+  final int? assetSize;
 
   const UpdateInfo({
     required this.latestVersion,
@@ -19,343 +23,208 @@ class UpdateInfo {
     this.downloadUrl,
     this.releaseUrl,
     this.assetName,
+    this.assetSize,
   });
 
   bool get hasUpdate =>
       _compareVersions(latestVersion, currentVersion) > 0;
+
+  /// False when there is no file for this platform, or the app cannot replace
+  /// itself: the user gets the release page then.
+  bool get canInstall =>
+      downloadUrl != null && UpdateService.installedApp != null;
 }
 
 class UpdateService {
   static const _repo = 'namchamvinhcuu/workspace-configuration';
-  static const _apiUrl =
+
+  @visibleForTesting
+  static String apiUrl =
       'https://api.github.com/repos/$_repo/releases/latest';
 
   /// App version from compiled Dart const (lib/generated/version.dart)
   static String getCurrentVersion() => appVersion;
 
-  /// Check GitHub for latest release
-  static Future<UpdateInfo?> checkForUpdate() async {
-    try {
-      final currentVersion = getCurrentVersion();
-      final result = await Process.run('curl', [
-        '-sL',
-        '-H', 'Accept: application/vnd.github.v3+json',
-        _apiUrl,
-      ], runInShell: true);
+  /// Ask GitHub for the latest release. Throws when that is not possible: it does
+  /// not mean that this version is up to date.
+  static Future<UpdateInfo> checkForUpdate() async {
+    final result = await _run('curl', [
+      '-fsSL',
+      '--connect-timeout', '15',
+      '--max-time', '30',
+      '-H', 'Accept: application/vnd.github.v3+json',
+      apiUrl,
+    ]);
+    final json = jsonDecode(result) as Map<String, dynamic>;
+    final tagName = (json['tag_name'] ?? '').toString().replaceFirst('v', '');
+    if (tagName.isEmpty) throw const FormatException('no tag_name');
+    final assets = json['assets'] as List? ?? [];
 
-      if (result.exitCode != 0) return null;
-
-      final json = jsonDecode(result.stdout as String) as Map<String, dynamic>;
-      final tagName = (json['tag_name'] ?? '').toString().replaceFirst('v', '');
-      final assets = json['assets'] as List? ?? [];
-      final releaseUrl = (json['html_url'] ?? '').toString();
-
-      // Find correct asset for current platform
-      final suffix = _platformAssetSuffix();
-      String? downloadUrl;
-      String? assetName;
-      for (final asset in assets) {
-        final name = (asset['name'] ?? '').toString();
-        if (name.endsWith(suffix)) {
-          downloadUrl = (asset['browser_download_url'] ?? '').toString();
-          assetName = name;
-          break;
-        }
-      }
-
-      return UpdateInfo(
-        latestVersion: tagName,
-        currentVersion: currentVersion,
-        downloadUrl: downloadUrl,
-        releaseUrl: releaseUrl,
-        assetName: assetName,
-      );
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Download update and return path to downloaded file
-  static Future<String?> download(
-    String url,
-    String fileName, {
-    void Function(double progress)? onProgress,
-  }) async {
-    try {
-      final downloadDir = _getDownloadDir();
-      final filePath = p.join(downloadDir, fileName);
-
-      // Use curl with timeout (connect 15s, max 5 min for large files)
-      final result = await Process.run('curl', [
-        '-fSL',
-        '--connect-timeout', '15',
-        '--max-time', '300',
-        '-o', filePath,
-        url,
-      ], runInShell: true);
-
-      if (result.exitCode != 0) return null;
-
-      // Remove quarantine on macOS (prevents Gatekeeper blocking)
-      if (Platform.isMacOS) {
-        await Process.run('xattr', ['-d', 'com.apple.quarantine', filePath],
-            runInShell: true);
-      }
-
-      // Make executable on Linux
-      if (Platform.isLinux && fileName.endsWith('.AppImage')) {
-        await Process.run('chmod', ['+x', filePath], runInShell: true);
-      }
-
-      return filePath;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Install the downloaded update
-  static Future<bool> install(String filePath) async {
-    try {
-      if (Platform.isLinux) {
-        return _installLinux(filePath);
-      } else if (Platform.isMacOS) {
-        return _installMacOS(filePath);
-      } else if (Platform.isWindows) {
-        return _isWindowsMsix
-            ? _installWindows(filePath)
-            : _installWindowsPortable(filePath);
-      }
-      return false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  // ── Linux: replace AppImage ──
-
-  static Future<bool> _installLinux(String newAppImage) async {
-    // The actual AppImage path is tracked via APPIMAGE env var
-    final appImagePath = Platform.environment['APPIMAGE'];
-    if (appImagePath == null || appImagePath.isEmpty) {
-      // Not running as AppImage - just open file manager to downloaded file
-      await Process.run('xdg-open', [p.dirname(newAppImage)], runInShell: true);
-      return false;
-    }
-
-    // Create update script that waits for app to exit, replaces, and relaunches
-    final logPath = p.join(Directory.systemTemp.path, 'wsc_update.log');
-    final scriptPath = p.join(Directory.systemTemp.path, 'wsc_update.sh');
-    await File(scriptPath).writeAsString('''#!/bin/bash
-exec > "$logPath" 2>&1
-set -e
-
-# Wait for current process to exit
-echo "Waiting for PID \$1 to exit..."
-while kill -0 \$1 2>/dev/null; do sleep 0.5; done
-echo "App exited."
-
-# Replace AppImage
-echo "Copying $newAppImage -> $appImagePath"
-cp "$newAppImage" "$appImagePath"
-chmod +x "$appImagePath"
-rm "$newAppImage"
-
-# Relaunch
-echo "Relaunching..."
-exec "$appImagePath" &
-rm "\$0"
-''');
-    await Process.run('chmod', ['+x', scriptPath], runInShell: true);
-
-    // Run script in background with current PID
-    await Process.start('bash', [scriptPath, '$pid'],
-        runInShell: true, mode: ProcessStartMode.detached);
-
-    // Quit all other instances before replacing binary
-    await InstanceService.signalQuitAll();
-    await Future.delayed(const Duration(seconds: 1));
-    await AppShutdown.run();
-    return true;
-  }
-
-  // ── macOS: unzip and replace .app ──
-
-  static Future<bool> _installMacOS(String zipPath) async {
-    // Unzip to temp directory
-    final tmpDir = p.join(Directory.systemTemp.path, 'wsc_update');
-    await Process.run('rm', ['-rf', tmpDir], runInShell: true);
-    final unzipResult = await Process.run(
-        'ditto', ['-xk', zipPath, tmpDir], runInShell: true);
-    if (unzipResult.exitCode != 0) return false;
-
-    // Find .app in unzipped content
-    final tmpDirEntity = Directory(tmpDir);
-    String? newAppPath;
-    await for (final entity in tmpDirEntity.list()) {
-      if (entity.path.endsWith('.app')) {
-        newAppPath = entity.path;
+    // Find correct asset for current platform
+    final suffix = _platformAssetSuffix();
+    String? downloadUrl;
+    String? assetName;
+    int? assetSize;
+    for (final asset in assets) {
+      final name = (asset['name'] ?? '').toString();
+      if (name.endsWith(suffix)) {
+        downloadUrl = (asset['browser_download_url'] ?? '').toString();
+        assetName = name;
+        assetSize = asset['size'] as int?;
         break;
       }
     }
-    if (newAppPath == null) {
-      await Process.run('rm', ['-rf', tmpDir], runInShell: true);
-      return false;
+
+    return UpdateInfo(
+      latestVersion: tagName,
+      currentVersion: getCurrentVersion(),
+      downloadUrl: downloadUrl,
+      releaseUrl: (json['html_url'] ?? '').toString(),
+      assetName: assetName,
+      assetSize: assetSize,
+    );
+  }
+
+  /// The file or folder that a new version replaces. Null when the app came in
+  /// another way (.deb, .rpm, a build folder): the user has to update it then.
+  static String? get installedApp {
+    if (installedAppForTest != null) return installedAppForTest;
+    if (Platform.isLinux) return InstanceService.appImagePath;
+    final exe = Platform.resolvedExecutable;
+    if (Platform.isWindows) return exe;
+    // .../Workspace Configuration.app/Contents/MacOS/odoo_auto_config
+    final app = p.dirname(p.dirname(p.dirname(exe)));
+    return app.endsWith('.app') ? app : null;
+  }
+
+  @visibleForTesting
+  static String? installedAppForTest;
+
+  /// False for the portable .exe: SmartScreen stops a new one that nobody opened
+  /// by hand.
+  static bool get opensAgain => !Platform.isWindows || _isWindowsMsix;
+
+  /// Download [info], close every window of the app and let a script replace it
+  /// and start it again. When it throws, no window was closed and the app is
+  /// untouched.
+  static Future<void> install(UpdateInfo info) async {
+    final target = await File(installedApp!).resolveSymbolicLinks();
+    // Beside the app: a folder that cannot be written to shows now, and the script
+    // only has to rename.
+    // An MSIX goes to the home folder: Windows keeps what a packaged app writes
+    // under AppData (and so the temp folder) hidden from the package installer.
+    final parent = Directory(_isWindowsMsix
+        ? Platform.environment['USERPROFILE']!
+        : p.dirname(target));
+    await _deleteOldStaging(parent);
+    final staging = await parent.createTemp(_stagingPrefix);
+    try {
+      final file = p.join(staging.path, p.basename(info.assetName!));
+      await _download(info, file);
+      final pids = {pid, ...await InstanceService.livePids()};
+      if (Platform.isWindows) {
+        await UpdateInstaller.startWindows(
+          newApp: file,
+          target: _isWindowsMsix ? '' : target,
+          staging: staging.path,
+          pids: pids,
+        );
+      } else {
+        await UpdateInstaller.startUnix(
+          newApp: Platform.isMacOS
+              ? await _unzipApp(file, staging)
+              : await _makeExecutable(file),
+          target: target,
+          staging: staging.path,
+          pids: pids,
+        );
+      }
+    } catch (_) {
+      await _delete(staging);
+      rethrow;
     }
 
-    // Detect current .app location from running executable
-    // Platform.resolvedExecutable → .../Workspace Configuration.app/Contents/MacOS/odoo_auto_config
-    final execPath = Platform.resolvedExecutable;
-    final currentAppPath = p.dirname(p.dirname(p.dirname(execPath)));
-    final destPath = currentAppPath.endsWith('.app')
-        ? currentAppPath
-        : p.join('/Applications', p.basename(newAppPath));
-
-    // Create update script
-    final logPath = p.join(Directory.systemTemp.path, 'wsc_update.log');
-    final scriptPath = p.join(Directory.systemTemp.path, 'wsc_update.sh');
-    await File(scriptPath).writeAsString('''#!/bin/bash
-exec > "$logPath" 2>&1
-set -e
-
-# Wait for current process to exit
-while kill -0 \$1 2>/dev/null; do sleep 0.5; done
-
-rm -rf "$destPath"
-/usr/bin/ditto "$newAppPath" "$destPath"
-xattr -cr "$destPath"
-
-# Cleanup
-rm -rf "$tmpDir"
-rm -f "$zipPath"
-
-open "$destPath"
-rm -f "\$0"
-''');
-    await Process.run('chmod', ['+x', scriptPath], runInShell: true);
-
-    await Process.start('/bin/bash', [scriptPath, '$pid'],
-        runInShell: true, mode: ProcessStartMode.detached);
-
-    // Quit all other instances before replacing binary
-    await InstanceService.signalQuitAll();
-    await Future.delayed(const Duration(seconds: 1));
-    await AppShutdown.run();
-    return true;
-  }
-
-  // ── Windows: update MSIX via PowerShell ──
-
-  static Future<bool> _installWindows(String msixPath) async {
-    final scriptPath = p.join(Directory.systemTemp.path, 'wsc_update.ps1');
-    final logPath = p.join(Directory.systemTemp.path, 'wsc_update.log');
-    final currentPid = pid;
-    final script = '''
-Start-Transcript -Path "$logPath" -Force
-
-# Wait for app to exit (like macOS/Linux)
-Write-Host "Waiting for PID $currentPid to exit..."
-do { Start-Sleep -Milliseconds 500 } while (Get-Process -Id $currentPid -ErrorAction SilentlyContinue)
-Write-Host "App exited."
-
-# Install MSIX
-Write-Host "Installing MSIX: $msixPath"
-try {
-    Add-AppPackage -Path "$msixPath" -ForceApplicationShutdown -ForceUpdateFromAnyVersion -ErrorAction Stop
-    Write-Host "Install complete."
-} catch {
-    Write-Host "Install error: \$_"
-    Stop-Transcript
-    exit 1
-}
-
-Start-Sleep -Seconds 1
-
-# Relaunch — use direct exe path (shell:AppsFolder fails in detached context)
-\$app = Get-AppxPackage | Where-Object { \$_.Name -like '*odoo*auto*config*' } | Select-Object -First 1
-if (\$app) {
-    Write-Host "Package: \$(\$app.PackageFamilyName)"
-    Write-Host "Location: \$(\$app.InstallLocation)"
-    \$exe = Get-ChildItem (Join-Path \$app.InstallLocation '*.exe') -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (\$exe) {
-        Write-Host "Launching: \$(\$exe.FullName)"
-        Start-Process \$exe.FullName
-    } else {
-        Write-Host "ERROR: exe not found in InstallLocation"
+    // The script waits for the windows from here on.
+    try {
+      await InstanceService.signalQuitAll();
+    } catch (e) {
+      debugPrint('[Update] cannot close the other windows: $e');
     }
-} else {
-    Write-Host "ERROR: Package not found after install"
-}
-
-# Cleanup
-Remove-Item -Path "$msixPath" -Force -ErrorAction SilentlyContinue
-Stop-Transcript
-Remove-Item -Path "$scriptPath" -Force -ErrorAction SilentlyContinue
-''';
-    await File(scriptPath).writeAsString(script);
-    await Process.start(
-      'powershell',
-      ['-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-      mode: ProcessStartMode.detached,
-      runInShell: true,
-    );
-
-    // Quit all other instances before replacing binary
-    await InstanceService.signalQuitAll();
-    await Future.delayed(const Duration(seconds: 1));
     await AppShutdown.run();
-    return true;
   }
 
-  // ── Windows: portable update (non-MSIX) — replace single .exe ──
+  static const _stagingPrefix = '.wsc-update-';
 
-  static Future<bool> _installWindowsPortable(String newExePath) async {
-    final currentExe = Platform.resolvedExecutable;
-    final scriptPath = p.join(Directory.systemTemp.path, 'wsc_update.ps1');
-    final logPath = p.join(Directory.systemTemp.path, 'wsc_update.log');
-    final currentPid = pid;
-    final script = '''
-Start-Transcript -Path "$logPath" -Force
-
-# Wait for app to exit
-Write-Host "Waiting for PID $currentPid to exit..."
-do { Start-Sleep -Milliseconds 500 } while (Get-Process -Id $currentPid -ErrorAction SilentlyContinue)
-Write-Host "App exited."
-
-# Replace exe
-Write-Host "Replacing: $currentExe"
-try {
-    Copy-Item -Path "$newExePath" -Destination "$currentExe" -Force -ErrorAction Stop
-    Write-Host "Replace complete."
-} catch {
-    Write-Host "Replace error: \$_"
-    Stop-Transcript
-    exit 1
-}
-
-Start-Sleep -Seconds 1
-Write-Host "Update complete."
-
-# Cleanup
-Remove-Item -Path "$newExePath" -Force -ErrorAction SilentlyContinue
-Stop-Transcript
-Remove-Item -Path "$scriptPath" -Force -ErrorAction SilentlyContinue
-''';
-    await File(scriptPath).writeAsString(script);
-    await Process.start(
-      'powershell',
-      ['-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-      mode: ProcessStartMode.detached,
-      runInShell: true,
-    );
-
-    // Quit all other instances before replacing binary
-    await InstanceService.signalQuitAll();
-    await Future.delayed(const Duration(seconds: 1));
-    await AppShutdown.run();
-    return true;
+  /// A window that was closed during its download leaves its folder behind.
+  static Future<void> _deleteOldStaging(Directory parent) async {
+    final limit = DateTime.now().subtract(const Duration(hours: 1));
+    await for (final entity in parent.list(followLinks: false)) {
+      if (entity is Directory &&
+          p.basename(entity.path).startsWith(_stagingPrefix) &&
+          (await entity.stat()).modified.isBefore(limit)) {
+        await _delete(entity);
+      }
+    }
   }
 
-  // ── Helpers ──
+  static Future<void> _delete(Directory staging) async {
+    try {
+      await staging.delete(recursive: true);
+    } on FileSystemException catch (e) {
+      debugPrint('[Update] cannot delete ${staging.path}: $e');
+    }
+  }
+
+  static Future<void> _download(UpdateInfo info, String filePath) async {
+    try {
+      await _run('curl', [
+        '-fsSL',
+        '--connect-timeout', '15',
+        '--max-time', '300',
+        '-o', filePath,
+        info.downloadUrl!,
+      ]);
+    } on ProcessException catch (e) {
+      throw UpdateDownloadException(e.message);
+    }
+    // A proxy can answer with a page of its own, and that must not replace the app.
+    final size = await File(filePath).length();
+    if (size != info.assetSize) {
+      throw UpdateDownloadException('$size bytes, not ${info.assetSize}');
+    }
+  }
+
+  static Future<String> _makeExecutable(String filePath) async {
+    await _run('chmod', ['+x', filePath]);
+    return filePath;
+  }
+
+  static Future<String> _unzipApp(String zipPath, Directory staging) async {
+    await _run('ditto', ['-xk', zipPath, staging.path]);
+    await for (final entity in staging.list()) {
+      if (!entity.path.endsWith('.app')) continue;
+      // Without quarantine: Gatekeeper would block it.
+      await _run('xattr', ['-cr', entity.path]);
+      return entity.path;
+    }
+    throw FileSystemException('No .app in the download', zipPath);
+  }
+
+  /// Output of a command. Throws when it fails.
+  static Future<String> _run(String command, List<String> args) async {
+    final result = await Process.run(
+      command,
+      args,
+      runInShell: false,
+      stdoutEncoding: utf8,
+    );
+    if (result.exitCode != 0) {
+      final reason = result.stderr.toString().trim();
+      throw ProcessException(
+          command, args, reason.isEmpty ? 'failed' : reason, result.exitCode);
+    }
+    return result.stdout as String;
+  }
 
   /// Detect if running as MSIX package (exe inside WindowsApps folder).
   static bool get _isWindowsMsix {
@@ -369,13 +238,15 @@ Remove-Item -Path "$scriptPath" -Force -ErrorAction SilentlyContinue
     if (Platform.isWindows) return _isWindowsMsix ? '.msix' : '.exe';
     return '';
   }
+}
 
-  static String _getDownloadDir() {
-    if (Platform.isWindows) {
-      return p.join(Platform.environment['USERPROFILE'] ?? '', 'Downloads');
-    }
-    return p.join(Platform.environment['HOME'] ?? '/tmp', 'Downloads');
-  }
+class UpdateDownloadException implements Exception {
+  final String message;
+
+  const UpdateDownloadException(this.message);
+
+  @override
+  String toString() => message;
 }
 
 /// Compare two semver strings. Returns >0 if a > b, 0 if equal, <0 if a < b

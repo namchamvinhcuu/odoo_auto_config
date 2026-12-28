@@ -110,6 +110,59 @@ class InstanceService {
     return instances;
   }
 
+  /// Process ids of the open windows of this app. Deletes the files of windows
+  /// that are gone: a crash leaves them, and the system gives their ids to other
+  /// programs.
+  static Future<Set<int>> livePids() async {
+    final dir = Directory(_instancesDir);
+    if (!await dir.exists()) return {};
+    // Before the processes: a window that opens meanwhile must not look dead.
+    final files = {
+      await for (final entity in dir.list())
+        if (p.extension(entity.path) == '.json')
+          int.tryParse(p.basenameWithoutExtension(entity.path)): entity,
+    }..remove(null);
+    final running = await _pidsOfThisProgram();
+    final pids = <int>{};
+    for (final MapEntry(key: id, value: file) in files.entries) {
+      if (running.contains(id)) {
+        pids.add(id!);
+      } else {
+        try {
+          await file.delete();
+        } on FileSystemException {
+          // That window has just removed it itself.
+        }
+      }
+    }
+    return pids;
+  }
+
+  static Future<Set<int>> _pidsOfThisProgram() async {
+    var program = p.basename(Platform.resolvedExecutable).toLowerCase();
+    // Linux keeps only 15 characters of a program name.
+    if (Platform.isLinux && program.length > 15) {
+      program = program.substring(0, 15);
+    }
+    // Windows: "name.exe","123",...   macOS and Linux: 123 /path/to/name
+    // ww: macOS may cut long lines otherwise.
+    final (command, args, line) = Platform.isWindows
+        ? ('tasklist', ['/FO', 'CSV', '/NH'], RegExp(r'^"(?<name>[^"]+)","(?<id>\d+)"'))
+        : ('ps', ['-axww', '-o', 'pid=,comm='], RegExp(r'^\s*(?<id>\d+)\s+(?<name>.+)$'));
+    final result = await Process.run(command, args, runInShell: false);
+    if (result.exitCode != 0) {
+      throw ProcessException(
+          command, args, result.stderr.toString(), result.exitCode);
+    }
+    return {
+      for (final text in const LineSplitter().convert(result.stdout as String))
+        if (line.firstMatch(text) case final match?)
+          if (p.basename(match.namedGroup('name')!.trim()).toLowerCase() ==
+              program)
+            int.parse(match.namedGroup('id')!),
+    };
+  }
+
   // ── Tray ownership ──
 
   /// Try to acquire tray ownership via PID file.
@@ -254,17 +307,21 @@ class InstanceService {
     );
   }
 
+  /// The AppImage this app runs from. Null when it is not one: APPIMAGE alone
+  /// proves nothing, another AppImage (or AppImageLauncher) hands it on to every
+  /// program started from it.
+  static String? get appImagePath {
+    final path = Platform.environment['APPIMAGE'];
+    return path != null &&
+            path.isNotEmpty &&
+            Platform.resolvedExecutable.contains('/tmp/.mount_')
+        ? path
+        : null;
+  }
+
   static Future<void> _launchLinux() async {
-    // Only use APPIMAGE env if the actual binary is inside an AppImage mount
-    // (AppImageLauncher can inject APPIMAGE env into non-AppImage processes)
-    final resolvedExec = Platform.resolvedExecutable;
-    final appImagePath = Platform.environment['APPIMAGE'];
-    final isReallyAppImage = appImagePath != null &&
-        appImagePath.isNotEmpty &&
-        resolvedExec.contains('/tmp/.mount_');
-    final execPath = isReallyAppImage ? appImagePath : resolvedExec;
     await Process.start(
-      execPath,
+      appImagePath ?? Platform.resolvedExecutable,
       [],
       mode: ProcessStartMode.detached,
       runInShell: true,

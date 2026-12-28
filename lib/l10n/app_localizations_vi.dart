@@ -110,6 +110,23 @@ class AppLocalizationsVi extends AppLocalizations {
       'Cài đặt bản cập nhật thất bại. Vui lòng thử lại.';
 
   @override
+  String get updateCheckFailed =>
+      'Không kiểm tra được bản cập nhật. Hãy kiểm tra mạng rồi thử lại.';
+
+  @override
+  String updateConfirm(String version) {
+    return 'App sẽ tải bản $version. Sau đó mọi cửa sổ của app sẽ đóng, các server Odoo chạy từ app sẽ dừng, rồi app tự mở lại. Hãy chờ xong hoặc hủy việc đang chạy (cài đặt, restore database) ở mọi cửa sổ trước.';
+  }
+
+  @override
+  String updateConfirmPortable(String version) {
+    return 'App sẽ tải bản $version. Sau đó mọi cửa sổ của app sẽ đóng và các server Odoo chạy từ app sẽ dừng. Hãy đợi vài giây rồi tự mở lại app. Hãy chờ xong hoặc hủy việc đang chạy (cài đặt, restore database) ở mọi cửa sổ trước.';
+  }
+
+  @override
+  String get updateOpenReleasePage => 'Mở trang tải';
+
+  @override
   String get install => 'Cài đặt';
 
   @override

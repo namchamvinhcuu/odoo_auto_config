@@ -19,6 +19,7 @@ import 'package:odoo_auto_config/services/instance_service.dart';
 import 'package:odoo_auto_config/services/shortcut_service.dart';
 // TODO: re-enable tray when ready
 // import 'package:odoo_auto_config/services/tray_service.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/update_service.dart';
 import 'package:odoo_auto_config/widgets/save_error_banner.dart';
 import 'package:odoo_auto_config/widgets/unreadable_config_banner.dart';
@@ -171,29 +172,72 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
     } catch (_) {}
   }
 
+  void _showSnackBar(String message, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      action: action,
+      // With an action it would stay for ever and hold back all later messages.
+      persist: false,
+      duration: Duration(seconds: action == null ? 4 : 10),
+    ));
+  }
+
   Future<void> _checkUpdateWithSnackBar() async {
-    final info = await UpdateService.checkForUpdate();
-    if (info != null && info.hasUpdate) {
-      // Provider will pick it up via its own check; but we can also set it
-      // No need — provider already has it. Just in case it missed:
-      ref.read(updateProvider.notifier).checkForUpdate();
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.updateUpToDate(appVersion))),
-      );
+    final l10n = context.l10n;
+    try {
+      final found = await ref.read(updateProvider.notifier).checkForUpdate();
+      if (!found) _showSnackBar(l10n.updateUpToDate(appVersion));
+    } catch (e) {
+      debugPrint('[Update] cannot check: $e');
+      _showSnackBar(l10n.updateCheckFailed);
     }
   }
 
   Future<void> _performUpdate() async {
-    final success = await ref.read(updateProvider.notifier).performUpdate();
-    if (!success && mounted) {
-      final updateState = ref.read(updateProvider);
-      final message = updateState.info?.downloadUrl == null
-          ? context.l10n.updateDownloadFailed
-          : context.l10n.updateInstallFailed;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
+    final l10n = context.l10n;
+    final info = ref.read(updateProvider).info!;
+    void openReleasePage() => GitBranchService.openInBrowser(info.releaseUrl!);
+    if (!info.canInstall) {
+      openReleasePage();
+      return;
+    }
+    // Some failures come back every time, like a folder that cannot be written to.
+    final byHand = SnackBarAction(
+      label: l10n.updateOpenReleasePage,
+      onPressed: openReleasePage,
+    );
+    try {
+      final confirmed = await AppDialog.show<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Text(ctx.l10n.updateNow),
+              const Spacer(),
+              AppDialog.closeButton(ctx),
+            ],
+          ),
+          content: SizedBox(
+            width: AppDialog.widthSm,
+            child: Text(UpdateService.opensAgain
+                ? ctx.l10n.updateConfirm(info.latestVersion)
+                : ctx.l10n.updateConfirmPortable(info.latestVersion)),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(ctx.l10n.updateNow),
+            ),
+          ],
+        ),
       );
+      if (confirmed != true || !mounted) return;
+      await ref.read(updateProvider.notifier).performUpdate();
+    } on UpdateDownloadException catch (e) {
+      _showSnackBar('${l10n.updateDownloadFailed}\n$e', action: byHand);
+    } catch (e) {
+      _showSnackBar('${l10n.updateInstallFailed}\n$e', action: byHand);
     }
   }
 
@@ -329,10 +373,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
                 else
                   TextButton(
                     onPressed: _performUpdate,
-                    child: Text(context.l10n.updateNow),
+                    child: Text(updateState.info!.canInstall
+                        ? context.l10n.updateNow
+                        : context.l10n.updateOpenReleasePage),
                   ),
                 TextButton(
-                  onPressed: () => ref.read(updateProvider.notifier).dismiss(),
+                  onPressed: updateState.updating
+                      ? null
+                      : () => ref.read(updateProvider.notifier).dismiss(),
                   child: Text(context.l10n.dismiss),
                 ),
               ],

@@ -280,6 +280,30 @@ abstract class AppLocalizations {
   /// **'Failed to install update. Please try again.'**
   String get updateInstallFailed;
 
+  /// No description provided for @updateCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check for updates. Check the network and try again.'**
+  String get updateCheckFailed;
+
+  /// No description provided for @updateConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} is downloaded now. Then all windows of this app close, the Odoo servers started from it stop, and the app opens again. Finish or cancel running work (installs, database restores) in every window first.'**
+  String updateConfirm(String version);
+
+  /// No description provided for @updateConfirmPortable.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} is downloaded now. Then all windows of this app close and the Odoo servers started from it stop. Wait a few seconds and open the app again yourself. Finish or cancel running work (installs, database restores) in every window first.'**
+  String updateConfirmPortable(String version);
+
+  /// No description provided for @updateOpenReleasePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Open download page'**
+  String get updateOpenReleasePage;
+
   /// No description provided for @install.
   ///
   /// In en, this message translates to:
