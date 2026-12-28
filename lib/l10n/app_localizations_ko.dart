@@ -93,6 +93,11 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String configSaveFailed(String error) {
+    return '마지막 변경 사항이 설정 파일에 저장되지 않았습니다. 앱 화면에는 아직 표시될 수 있습니다. 원인을 해결한 후 다시 변경하세요. $error';
+  }
+
+  @override
   String get userManual => '사용 설명서';
 
   @override
@@ -100,6 +105,22 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get updateInstallFailed => '업데이트 설치에 실패했습니다. 다시 시도해 주세요.';
+
+  @override
+  String get updateCheckFailed => '업데이트를 확인할 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.';
+
+  @override
+  String updateConfirm(String version) {
+    return '버전 $version을(를) 다운로드합니다. 그런 다음 이 앱의 모든 창이 닫히고, 앱에서 시작한 Odoo 서버가 중지된 후 앱이 다시 열립니다. 먼저 모든 창에서 진행 중인 작업(설치, 데이터베이스 복원)을 완료하거나 취소하세요.';
+  }
+
+  @override
+  String updateConfirmPortable(String version) {
+    return '버전 $version을(를) 다운로드합니다. 그런 다음 이 앱의 모든 창이 닫히고 앱에서 시작한 Odoo 서버가 중지됩니다. 몇 초 기다린 후 앱을 직접 다시 여세요. 먼저 모든 창에서 진행 중인 작업(설치, 데이터베이스 복원)을 완료하거나 취소하세요.';
+  }
+
+  @override
+  String get updateOpenReleasePage => '다운로드 페이지 열기';
 
   @override
   String get install => '설치';
@@ -251,7 +272,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get gitPullRebaseRefused =>
-      '이 저장소에서 이미 rebase 또는 merge가 진행 중입니다. 먼저 터미널에서 완료하거나 취소하세요.';
+      '이 저장소에서 이미 rebase, merge, cherry-pick 또는 revert가 진행 중입니다. 먼저 터미널에서 완료하거나 취소하세요.';
+
+  @override
+  String gitHeadOtherBranch(String actual, String expected) {
+    return '아무 작업도 하지 않았습니다. 이 저장소는 현재 \"$expected\" 브랜치가 아니라 \"$actual\" 브랜치에 있습니다. 앱 밖에서 전환되었을 수 있습니다. 브랜치를 확인한 후 다시 시도하세요.';
+  }
+
+  @override
+  String get gitHeadDetached =>
+      '아무 작업도 하지 않았습니다. 이 저장소는 어떤 브랜치에도 있지 않습니다(detached HEAD). 먼저 브랜치로 전환하세요.';
 
   @override
   String get gitSelectivePull => '선택 Pull';
@@ -299,8 +329,43 @@ class AppLocalizationsKo extends AppLocalizations {
   String get gitCommitDone => '커밋 성공!';
 
   @override
+  String gitCommitAlreadyDone(String name) {
+    return '$name: 이 창에서 이미 처리되었습니다. 새 변경 사항을 커밋하려면 이 대화 상자를 다시 여세요.';
+  }
+
+  @override
   String gitCommitFailed(int code) {
     return '커밋이 종료 코드 $code(으)로 실패했습니다';
+  }
+
+  @override
+  String gitCommitConflicts(String files) {
+    return '커밋하지 않았습니다. 충돌이 남아 있는 파일: $files. 충돌을 해결하고 선택하거나 터미널에서 git add를 실행하세요.';
+  }
+
+  @override
+  String gitCommitPartialMerge(String files) {
+    return '커밋하지 않았습니다. 병합이 진행 중이라 전체만 커밋할 수 있습니다. 스테이지되었지만 선택되지 않은 파일: $files. 함께 선택하거나 스테이지를 해제하세요.';
+  }
+
+  @override
+  String gitCommitBlocked(String files) {
+    return '커밋하지 않았습니다. 새 항목이 자리를 차지했으므로 다음 삭제도 함께 커밋해야 합니다: $files. 함께 선택하세요.';
+  }
+
+  @override
+  String gitCommitLeftOut(String files) {
+    return '이 커밋에 포함되지 않음: $files';
+  }
+
+  @override
+  String gitCommitOutdated(String files) {
+    return '커밋하지 않았습니다. 목록을 읽은 후 변경된 파일: $files. 목록을 새로고침하세요.';
+  }
+
+  @override
+  String gitCommitNestedRepo(String path) {
+    return '$path 안에 다른 git 저장소가 있어 제외했습니다.';
   }
 
   @override
@@ -1081,6 +1146,26 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String nginxStillUsed(String domain) {
+    return '연결이 해제되었습니다. 다른 프로젝트가 같은 Nginx 구성을 사용하므로 $domain은(는) 계속 실행됩니다.';
+  }
+
+  @override
+  String nginxConfKept(String file) {
+    return '구성 파일이 앱이 만든 내용과 완전히 같지 않아 같은 폴더에 $file(으)로 보관했습니다.';
+  }
+
+  @override
+  String nginxPortsUnclear(String file, String ports) {
+    return '프로젝트에는 새 포트가 적용되었지만 $file에서 어떤 포트를 바꿔야 할지 알 수 없어 파일을 수정하지 않았습니다. 직접 수정한 후 Nginx를 다시 로드하세요. 새 포트: $ports.';
+  }
+
+  @override
+  String portMismatch(String place, String ports) {
+    return '$place의 포트가 아직 $ports입니다. 프로젝트를 편집하고 저장하면 프로젝트의 포트가 적용됩니다.';
+  }
+
+  @override
   String get nginxNotConfigured => '설정에서 Nginx를 먼저 구성하세요';
 
   @override
@@ -1119,6 +1204,22 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get startDockerDesktop => 'Docker 시작';
+
+  @override
+  String dockerStartDenied(String command) {
+    return 'Docker가 실행 중이지만 현재 사용자에게 사용 권한이 없습니다. 터미널에서 다음 명령을 실행한 뒤 로그아웃하고 다시 로그인하세요: $command';
+  }
+
+  @override
+  String dockerStartFailed(String error) {
+    return 'Docker를 시작할 수 없습니다: $error';
+  }
+
+  @override
+  String get dockerStartNoAnswer => 'Docker를 시작했지만 아직 응답이 없습니다. 잠시 후 다시 확인하세요.';
+
+  @override
+  String get envCheckFailed => '확인에 실패하여 설치된 항목을 알 수 없습니다';
 
   @override
   String get starting => '시작 중...';
@@ -1549,6 +1650,59 @@ class AppLocalizationsKo extends AppLocalizations {
   String get noPostgresContainer => '실행 중인 PostgreSQL Docker 컨테이너 없음';
 
   @override
+  String get dbHostNotSet =>
+      'odoo.conf에 db_host가 없어 Odoo는 Docker 컨테이너가 아니라 이 컴퓨터에 설치된 PostgreSQL에 연결합니다. 컨테이너를 사용하려면 db_host = localhost로 설정하세요.';
+
+  @override
+  String dbOnOtherServer(String name, int port) {
+    return '$port 포트는 Docker 컨테이너가 아닌 다른 PostgreSQL 서버로 연결되며, 그 서버에는 데이터가 있는 데이터베이스 \"$name\"이(가) 이미 있습니다. 해당 데이터베이스는 변경되지 않았고 컨테이너의 데이터베이스는 비어 있습니다. 다른 서버(또는 SSH 터널)를 중지하거나 컨테이너의 포트를 변경하세요.';
+  }
+
+  @override
+  String dbOdooCannotOpen(String error) {
+    return 'Odoo의 Python이 odoo.conf 설정으로 데이터베이스를 열 수 없어 초기화하지 않았습니다: $error. 사용자와 비밀번호를 확인하고, 다른 PostgreSQL이 같은 포트를 사용하는지 확인하세요.';
+  }
+
+  @override
+  String get dbNameInvalid =>
+      '데이터베이스 이름에는 영문자, 숫자, \"_\", \"-\", \".\"만 사용할 수 있습니다(최대 63자, \"-\" 또는 \".\"로 시작할 수 없음).';
+
+  @override
+  String get odooConfDbFixedByLaunchJson =>
+      'odoo.conf를 업데이트했지만 .vscode/launch.json에 데이터베이스(-d 또는 --db-filter)가 지정되어 있어 그 값이 우선합니다';
+
+  @override
+  String get noDatabases => '이 PostgreSQL 서버에는 아직 데이터베이스가 없습니다';
+
+  @override
+  String noPostgresContainerOnPort(int port) {
+    return '이 프로젝트의 db_port인 $port 포트에서 실행 중인 PostgreSQL Docker 컨테이너가 없습니다';
+  }
+
+  @override
+  String dbHostRemote(String host) {
+    return '이 프로젝트의 데이터베이스 서버는 $host에 있습니다. 앱은 이 컴퓨터의 Docker 컨테이너에 있는 데이터베이스만 관리할 수 있습니다.';
+  }
+
+  @override
+  String dbExistsNotEmpty(String name) {
+    return '데이터베이스 \"$name\"에 이미 데이터가 있습니다. 변경된 것은 없습니다. 다시 초기화하면 설정과 admin 비밀번호를 덮어쓰게 됩니다. \"데이터베이스 선택\"에서 선택하거나 다른 이름을 입력하세요.';
+  }
+
+  @override
+  String get odooConfDbLineMissing =>
+      'odoo.conf가 변경되지 않았습니다: db_name 또는 dbfilter 항목이 없습니다';
+
+  @override
+  String get odooConfDbOutsideProject =>
+      'odoo.conf가 변경되지 않았습니다: 서버가 프로젝트 폴더 밖의 파일을 사용합니다. 해당 파일의 db_name을 직접 수정하세요.';
+
+  @override
+  String odooConfReadFailed(String error) {
+    return 'odoo.conf에서 포트를 읽을 수 없음: $error';
+  }
+
+  @override
   String listDatabasesFailed(String error) {
     return '데이터베이스 목록을 가져올 수 없음: $error';
   }
@@ -1778,6 +1932,41 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String gitBranchStaleUnpushed(int count) {
+    return '커밋 $count개가 어떤 원격에도 없습니다. 다른 브랜치에 없으면 삭제 시 사라집니다';
+  }
+
+  @override
+  String get gitBranchStaleUnknown => '이 브랜치의 커밋이 원격에 있는지 확인하지 못했습니다';
+
+  @override
+  String get gitBranchNoneStale =>
+      '오래된 브랜치가 없습니다. 현재 체크아웃된 브랜치를 제외하고, 원격 브랜치를 따르는 모든 브랜치의 원격 브랜치가 그대로 있습니다.';
+
+  @override
+  String gitBranchOnlyCopy(int count, String branch) {
+    return '커밋 $count개가 \"$branch\"에만 있습니다. 여기와 원격에서 모두 삭제하면 사라집니다.';
+  }
+
+  @override
+  String gitBranchPRUnknown(String branch) {
+    return '\"$branch\"에 열린 Pull Request가 있는지 확인하지 못했습니다.';
+  }
+
+  @override
+  String gitBranchCopiesUnknown(String branch, String reason) {
+    return '다른 브랜치에 \"$branch\"의 커밋이 있는지 확인하지 못했습니다. 사라질 수 있습니다: $reason';
+  }
+
+  @override
+  String gitBranchFetchFailed(String reason) {
+    return '원격에서 업데이트하지 못해 표시된 원격 정보가 오래되었을 수 있습니다: $reason';
+  }
+
+  @override
+  String get gitBranchShallow => 'Shallow clone: 원격의 다른 브랜치는 표시되지 않습니다.';
+
+  @override
   String gitMergeInto(String source, String target) {
     return 'Merge $source into $target';
   }
@@ -1900,6 +2089,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get publishModulesSelect => 'Publish할 모듈 선택';
 
   @override
+  String get publishModulesUnfinished => '완료되지 않음: 다시 게시하세요';
+
+  @override
+  String get publishModulesOtherRepo => '이 폴더는 이미 별도의 git 저장소입니다';
+
+  @override
   String get publishModulesPublish => 'Publish';
 
   @override
@@ -1956,7 +2151,12 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String discardUntrackedWarning(int count) {
-    return '추적되지 않은 파일 $count개가 디스크에서 영구적으로 삭제됩니다.';
+    return '새 파일 $count개가 디스크에서 영구적으로 삭제됩니다.';
+  }
+
+  @override
+  String discardFolderWarning(int count) {
+    return '새 폴더 $count개가 무시된(ignored) 파일을 제외한 모든 내용과 함께 영구적으로 삭제됩니다.';
   }
 
   @override
@@ -1983,6 +2183,101 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get noGitAccountsConfigured => '구성된 Git 계정이 없습니다. 설정 > Git에서 추가하세요.';
+
+  @override
+  String get entryMissing =>
+      '이 항목이 목록에 더 이상 없어 변경 사항이 저장되지 않았습니다. 다른 창에서 제거했을 수 있습니다.';
+
+  @override
+  String get entryConfigUnreadable => '앱이 설정 파일을 읽을 수 없어 변경 사항이 저장되지 않았습니다.';
+
+  @override
+  String nginxAlreadyLinked(String subdomain) {
+    return '다른 창에서 이미 이 항목을 서브도메인 \"$subdomain\"에 연결하여 아무것도 변경되지 않았습니다.';
+  }
+
+  @override
+  String folderTaken(String path) {
+    return '$path이(가) 이미 존재하고 비어 있지 않아 아무것도 변경되지 않았습니다.';
+  }
+
+  @override
+  String folderTakenUse(String action) {
+    return '해당 폴더를 사용하려면 이 대화 상자를 닫고 \"$action\"을(를) 선택하세요.';
+  }
+
+  @override
+  String get folderTakenOtherName => '다른 이름을 입력하거나 다른 폴더를 선택하세요.';
+
+  @override
+  String get folderTakenPostgres =>
+      'PostgreSQL 프로젝트라면 해당 폴더에서 \"docker compose up -d\"로 시작하세요. 아니라면 다른 기본 디렉토리를 선택하세요.';
+
+  @override
+  String postgresStartFailed(String path, String error) {
+    return '$path에 파일을 만들었지만 컨테이너가 시작되지 않았습니다: $error';
+  }
+
+  @override
+  String get postgresStartRetry => '원인을 해결하고 필요하면 포트를 변경한 다음 다시 생성하세요.';
+
+  @override
+  String postgresActionFailed(String error) {
+    return 'PostgreSQL 명령 실패: $error';
+  }
+
+  @override
+  String get folderNameInvalid => '/ 또는 \\ 없이 폴더 이름을 입력하세요.';
+
+  @override
+  String folderKept(String path) {
+    return '프로젝트가 저장되었는지 확인할 수 없어 $path을(를) 그대로 두었습니다.';
+  }
+
+  @override
+  String postgresDockerUnreachable(String error) {
+    return 'Docker가 응답하지 않아 아무것도 만들지 않았습니다: $error';
+  }
+
+  @override
+  String postgresContainerExists(String name, String folder) {
+    return '기존 컨테이너 \"$name\"(폴더: $folder)을(를) 대체하게 되므로 아무것도 만들지 않았습니다. 해당 컨테이너를 시작하거나, 더 이상 필요 없으면 먼저 삭제하세요.';
+  }
+
+  @override
+  String venvNotDeletedNoVenv(String path) {
+    return '삭제하지 않음: $path은(는) 가상 환경이 아닙니다(pyvenv.cfg 없음).';
+  }
+
+  @override
+  String venvNotDeleted(String path, String entries) {
+    return '삭제하지 않음: $path에 가상 환경에 속하지 않는 파일이 있습니다: $entries';
+  }
+
+  @override
+  String venvScanFailed(String error) {
+    return '스캔 실패: $error';
+  }
+
+  @override
+  String nginxFolderNotDeleted(String path) {
+    return '아무것도 삭제하지 않았고 설정도 유지했습니다: $path에 nginx.conf와 conf.d가 모두 있지 않습니다.';
+  }
+
+  @override
+  String nginxLeftBehind(String domain) {
+    return '$domain에 대한 Nginx 설정은 이미 완료되어 그대로 남아 있습니다.';
+  }
+
+  @override
+  String get entryPathTaken => '이 폴더는 이미 목록에 있어 아무것도 변경되지 않았습니다.';
+
+  @override
+  String get gitAccountNameTaken => '이미 이 이름을 사용하는 계정이 있습니다.';
+
+  @override
+  String get gitAccountMissing =>
+      '이 계정이 설정 파일에 더 이상 없어 아무것도 변경되지 않았습니다. 다른 창에서 삭제했거나 이름을 바꿨을 수 있습니다.';
 
   @override
   String get gitAccountsUnreadable =>

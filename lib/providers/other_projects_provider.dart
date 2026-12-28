@@ -87,10 +87,36 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
     return workspaces;
   }
 
+  /// Reloads the list and measures the git status of every repo again.
   Future<void> reload() async {
     final workspaces = await _loadWorkspaces();
     state = AsyncData(OtherProjectsState(workspaces: workspaces));
     loadBranches(workspaces);
+  }
+
+  /// Reloads the list after a change of the config, here or in another window.
+  /// Repos that stay listed keep their git status; only new ones are measured.
+  Future<void> reloadList() async {
+    final workspaces = await _loadWorkspaces();
+    final current = state.valueOrNull ?? const OtherProjectsState();
+    final known = {for (final w in current.workspaces) w.path};
+    final listed = {for (final w in workspaces) w.path};
+    Map<String, V> kept<V>(Map<String, V> values) => {
+          for (final MapEntry(:key, :value) in values.entries)
+            if (listed.contains(key)) key: value,
+        };
+    state = AsyncData(OtherProjectsState(
+      workspaces: workspaces,
+      branches: kept(current.branches),
+      changedCount: kept(current.changedCount),
+      behindCount: kept(current.behindCount),
+      aheadCount: kept(current.aheadCount),
+      hasUpstream: kept(current.hasUpstream),
+      unpublishedCount: kept(current.unpublishedCount),
+      fetchFailed: kept(current.fetchFailed),
+    ));
+    loadBranches(
+        [for (final w in workspaces) if (!known.contains(w.path)) w]);
   }
 
   @visibleForTesting
@@ -211,31 +237,50 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
     ));
   }
 
-  Future<void> addWorkspace(WorkspaceInfo workspace) async {
-    await StorageService.addWorkspace(workspace.toJson());
-    await reload();
+  /// The workspace as last loaded: every change made here reloads the list.
+  /// Null for an empty path: entries without one are not the same entry.
+  WorkspaceInfo? listed(String path) => state.valueOrNull?.workspaces
+      .where((w) => path.isNotEmpty && w.path == path)
+      .firstOrNull;
+
+  /// Refuses a folder that is already listed: replacing its entry would drop the
+  /// nginx link.
+  Future<PatchResult> addWorkspace(WorkspaceInfo workspace) async {
+    final result =
+        await StorageService.addEntry('workspaces', workspace.toJson());
+    await reloadList();
+    return result;
   }
 
-  Future<void> updateWorkspace(WorkspaceInfo old, WorkspaceInfo updated) async {
-    // addWorkspace replaces by path in one write, so a failed save never drops
-    // the workspace.
-    await StorageService.addWorkspace(updated.toJson());
-    if (old.path != updated.path) {
-      await StorageService.removeWorkspace(old.path);
-    }
-    await reload();
+  /// Saves only what differs between [old] and [updated], in one write: [old] may
+  /// be older than what another window saved.
+  Future<PatchResult> updateWorkspace(
+      WorkspaceInfo old, WorkspaceInfo updated) async {
+    final result = await StorageService.patchEntry('workspaces', old.path,
+        StorageService.changedKeys(old.toJson(), updated.toJson()));
+    await reloadList();
+    return result;
   }
 
-  /// The workspace is removed even when its nginx cleanup fails: [warning] when
-  /// the cleanup was only partly applied, [error] when it did not happen.
-  Future<({String? warning, String? error})> deleteWorkspace(
+  /// The workspace is removed even when its nginx cleanup fails: [nginx] says how
+  /// the cleanup went, [error] why it did not happen.
+  Future<({NginxRemoval? nginx, String? error})> deleteWorkspace(
       WorkspaceInfo workspace,
       {bool deleteFiles = false}) async {
-    String? warning;
+    NginxRemoval? nginx;
     String? error;
-    if (workspace.hasNginx) {
+    // Another window may have set or removed nginx since [workspace] was loaded.
+    // An unreadable config loads as an empty list, which says nothing.
+    final workspaces = await _loadWorkspaces();
+    final saved = StorageService.isConfigUnreadable
+        ? workspace
+        // Entries without a path (hand-edited config) are not the same entry.
+        : workspaces
+            .where((w) => w.path.isNotEmpty && w.path == workspace.path)
+            .firstOrNull;
+    if (saved != null && saved.hasNginx) {
       try {
-        warning = await NginxService.removeNginx(workspace.nginxSubdomain!);
+        nginx = await NginxService.removeNginx(saved.nginxSubdomain!);
       } catch (e) {
         debugPrint('[OtherProjectsProvider] nginx cleanup failed for ${workspace.path}: $e');
         error = e.toString();
@@ -245,18 +290,19 @@ class OtherProjectsNotifier extends AsyncNotifier<OtherProjectsState> {
       try {
         final dir = Directory(workspace.path);
         if (await dir.exists()) await dir.delete(recursive: true);
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[OtherProjectsProvider] delete ${workspace.path} failed: $e');
+        error = [?error, e.toString()].join('\n');
+      }
     }
     await StorageService.removeWorkspace(workspace.path);
-    await reload();
-    return (warning: warning, error: error);
+    await reloadList();
+    return (nginx: nginx, error: error);
   }
 
-  Future<void> toggleFavourite(WorkspaceInfo workspace) async {
-    final updated = workspace.copyWith(favourite: !workspace.favourite);
-    await StorageService.addWorkspace(updated.toJson());
-    await reload();
-  }
+  Future<PatchResult> toggleFavourite(WorkspaceInfo workspace) =>
+      updateWorkspace(
+          workspace, workspace.copyWith(favourite: !workspace.favourite));
 }
 
 final otherProjectsProvider =

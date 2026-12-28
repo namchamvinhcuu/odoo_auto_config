@@ -13,7 +13,7 @@ class NginxSetupDialog extends StatefulWidget {
   final String domainSuffix;
   final int? initialPort;
   final bool showPort;
-  /// Existing subdomain conf names (without .conf), for conflict check & link
+  /// See [NginxService.getExistingSubdomains]; for conflict check & link
   final Set<String> existingSubdomains;
   /// Ports already proxied: port -> project name
   final Map<int, String> usedPorts;
@@ -66,9 +66,10 @@ class _NginxSetupDialogState extends State<NginxSetupDialog> {
     if (!_validSubdomain.hasMatch(sub)) {
       return context.l10n.nginxInvalidSubdomain;
     }
+    // Compared as file names: a new conf must not replace an existing one.
     final confName = NginxService.getConfFileName(sub);
-    final baseName = confName.replaceAll('.conf', '');
-    if (widget.existingSubdomains.contains(baseName)) {
+    if (widget.existingSubdomains
+        .any((s) => NginxService.getConfFileName(s) == confName)) {
       return context.l10n.nginxDomainConflict;
     }
     return null;

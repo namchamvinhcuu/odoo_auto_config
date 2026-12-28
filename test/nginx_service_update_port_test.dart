@@ -54,7 +54,9 @@ void main() {
           final target = switch (p.basename(path)) {
             'odoo_auto_config.json' => p.join(tmp.path, 'fake_config.json'),
             'docker' => p.join(tmp.path, 'khong_co_docker'),
-            _ when path == conf.path => path,
+            // App tìm conf theo đúng tên subdomain trước.
+            _ when path == conf.path || path == p.join(tmp.path, 'my-app.conf') =>
+              path,
             _ => throw StateError('File bị chặn trong test: $path'),
           };
           return Zone.root.run(() => File(target));
@@ -81,31 +83,32 @@ void main() {
     });
   }
 
-  test('hand-written conf → every other byte is kept', () async {
-    // `@` đánh dấu những chỗ được phép đổi. Có CRLF, tab, khoảng trắng cuối dòng,
-    // tiếng Việt, và không có xuống dòng ở cuối file.
-    const template = '# Ứng dụng của tôi: proxy_pass http://127.0.0.1:3000;\r\n'
-        'upstream app {\n'
-        '    server app:@ weight=2;  \n'
-        '\tserver   127.0.0.1:@;\n'
-        '    #server backup:3000;\n'
-        '}\n'
-        'server {\n'
-        '    listen 3000 ssl;\n'
-        '    listen 0.0.0.0:3000;\n'
-        '    server_name my-app.x.test host:3000;\n'
-        '    return 301 https://\$host:\$server_port\$request_uri;\n'
-        '    proxy_set_header X-Forwarded-Port \$server_port;\n'
-        '    location / { proxy_pass http://app; }\n'
-        '    location /api/ {\n'
-        '\t\tproxy_pass   https://api.local:@/v1/3000/;  # cũ: server a:3000\n'
-        '        # proxy_pass http://127.0.0.1:3000;\n'
-        '    }\n'
-        '    location /ws { proxy_pass http://127.0.0.1:@; }\r\n'
-        '}';
+  /// [port] chỉ nằm ở những chỗ được phép đổi. Có CRLF, tab, khoảng trắng cuối
+  /// dòng, tiếng Việt, và không có xuống dòng ở cuối file.
+  String handWritten(int port,
+          {String app = 'localhost', String api = 'host.docker.internal'}) =>
+      '# Ứng dụng của tôi: proxy_pass http://127.0.0.1:3000;\r\n'
+      'upstream app {\n'
+      '    server $app:$port weight=2;  \n'
+      '\tserver   127.0.0.1:$port;\n'
+      '    #server backup:3000;\n'
+      '}\n'
+      'server {\n'
+      '    listen 3000 ssl;\n'
+      '    listen 0.0.0.0:3000;\n'
+      '    server_name my-app.x.test host:3000;\n'
+      '    return 301 https://\$host:\$server_port\$request_uri;\n'
+      '    proxy_set_header X-Forwarded-Port \$server_port;\n'
+      '    location / { proxy_pass http://app; }\n'
+      '    location /api/ {\n'
+      '\t\tproxy_pass   https://$api:$port/v1/3000/;  # cũ: server a:3000\n'
+      '        # proxy_pass http://127.0.0.1:3000;\n'
+      '    }\n'
+      '    location /ws { proxy_pass http://0.0.0.0:$port; }\r\n'
+      '}';
 
-    await expectUpdated(template.replaceAll('@', '3000'),
-        template.replaceAll('@', '3111'));
+  test('hand-written conf → every other byte is kept', () async {
+    await expectUpdated(handWritten(3000), handWritten(3111));
   });
 
   test('several ports → only the old one is replaced', () async {
@@ -116,13 +119,26 @@ void main() {
     await expectUpdated(several(3000), several(3111));
   });
 
-  for (final from in [null, 9999]) {
-    test('old port $from is not in the conf, one target → it is replaced',
-        () async {
-      String targets(int port) => 'upstream a {\n  server h1:$port;\n'
-          '  server h2:$port;\n}\n';
+  String generatedOdoo(int http, int lp) => NginxTemplates.odooConf(
+      domain: 'my-app.x.test', httpPort: http, longpollingPort: lp);
 
-      await expectUpdated(targets(5000), targets(3111), from: from);
+  for (final from in [null, 9999]) {
+    for (final hostNetwork in [true, false]) {
+      test(
+          'generated conf (host network: $hostNetwork), old port $from is not '
+          'in it → the new template', () async {
+        String generated(int port) => NginxTemplates.genericConf(
+            domain: 'my-app.x.test', port: port, useHostNetwork: hostNetwork);
+
+        await expectUpdated(generated(5000), generated(3111), from: from);
+      });
+    }
+
+    test(
+        'generated Odoo conf with equal ports, old port $from is not in it → '
+        'the new template', () async {
+      await expectUpdated(generatedOdoo(5000, 5000), generatedOdoo(3111, 3111),
+          from: from);
     });
   }
 
@@ -141,7 +157,17 @@ void main() {
     (
       'IPv6 host',
       'location / { proxy_pass http://[2001:4860::8888]:@; }\n'
-          'upstream a { server [::1]:@; }\n',
+          'upstream a { server [2001:4860::8888]:@; }\n',
+    ),
+    (
+      'IPv6 and IPv4 names of this machine',
+      'location / { proxy_pass http://[::1]:@; }\n'
+          'upstream a { server 127.0.0.1:@; }\n',
+    ),
+    (
+      'headers with the old port',
+      'add_header Access-Control-Allow-Origin "http://localhost:3000";\n'
+          'location / { proxy_set_header Host \$host:3000; proxy_pass http://h:@; }\n',
     ),
     (
       'targets after # on the same line',
@@ -178,6 +204,93 @@ void main() {
       'listen 3000;\nproxy_pass http://\$app;\n# proxy_pass http://a:3000;\n',
       3000,
       'none',
+    ),
+    for (final (where, block) in [
+      ('in a variable', 'set \$u http://127.0.0.1:3000; proxy_pass \$u;'),
+      ('in quotes', 'proxy_pass "http://127.0.0.1:3000";'),
+    ]) ...[
+      (
+        'the old port readable, and also $where',
+        'location / { proxy_pass http://127.0.0.1:3000; }\n'
+            'location /b { $block }\n',
+        3000,
+        '3000',
+      ),
+      (
+        // Port 4000 là của app khác, dù là port duy nhất đọc được.
+        'the old port only $where, next to another target',
+        'location / { $block }\n'
+            'location /api { proxy_pass http://127.0.0.1:4000; }\n',
+        3000,
+        '4000',
+      ),
+    ],
+    // Một port trên nhiều máy: chỉ một máy là của project, và không rõ là máy nào.
+    (
+      'hand-written conf, the old port on several machines',
+      handWritten(3000, app: 'app', api: 'api.local'),
+      3000,
+      '3000',
+    ),
+    for (final from in [null, 9999])
+      (
+        'old port $from is not in the conf, one port on two machines',
+        'upstream a {\n  server h1:5000;\n  server h2:5000;\n}\n',
+        from,
+        '5000',
+      ),
+    for (final from in [null, 9999])
+      (
+        'generated Odoo conf with two ports, old port $from is not in it',
+        generatedOdoo(8069, 8072),
+        from,
+        '8069, 8072',
+      ),
+    // Conf tự viết: đích duy nhất vẫn có thể là của app khác.
+    for (final from in [null, 9999]) ...[
+      (
+        'old port $from is not in the conf, one target',
+        'upstream a {\n  server localhost:5000;\n  server 127.0.0.1:5000;\n}\n'
+            'location / { proxy_pass http://a; }\n',
+        from,
+        '5000',
+      ),
+      (
+        'old port $from is not in the conf, and no proxy_pass uses the upstream',
+        'upstream a {\n  server localhost:5000;\n  server 127.0.0.1:5000;\n}\n',
+        from,
+        '5000',
+      ),
+    ],
+    // Đích của `/` không đọc được, nên port 4000 của /api có thể là của app khác.
+    for (final (where, block) in [
+      ('in a variable', 'set \$u http://127.0.0.1:3005; proxy_pass \$u;'),
+      ('in quotes', 'proxy_pass "http://127.0.0.1:3005";'),
+      ('in a variable of another file', 'proxy_pass \$app;'),
+    ])
+      for (final from in [3000, null, 3005])
+        (
+          'the target of / is $where, old port $from, /api is readable',
+          'location / { $block }\n'
+              'location /api { proxy_pass http://127.0.0.1:4000; }\n',
+          from,
+          '4000',
+        ),
+    for (final block in ['fastcgi_pass 127.0.0.1:9000;', 'include app.inc;'])
+      for (final from in [9000, null])
+        (
+          '/ has only $block old port $from, /api is readable',
+          'location / { $block }\n'
+              'location /api { proxy_pass http://127.0.0.1:4000; }\n',
+          from,
+          '4000',
+        ),
+    (
+      'one port on an IPv6 host and on this machine',
+      'location / { proxy_pass http://[2001:4860::8888]:3000; }\n'
+          'upstream a { server [::1]:3000; }\n',
+      3000,
+      '3000',
     ),
   ]) {
     test('$name → throws and changes nothing', () async {

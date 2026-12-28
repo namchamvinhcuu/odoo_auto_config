@@ -1,16 +1,115 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'command_runner.dart';
+import 'installer.dart';
+import 'new_folder.dart';
+import 'odoo_conf_service.dart';
 import 'platform_service.dart';
 import 'storage_service.dart';
+import 'package:odoo_auto_config/models/command_result.dart';
 import 'package:odoo_auto_config/templates/postgres_templates.dart';
+
+/// A project has no `db_host`: Odoo then uses the socket of a server installed
+/// on this machine, never a container.
+class LocalSocketException implements Exception {
+  const LocalSocketException();
+
+  @override
+  String toString() => 'db_host is not set';
+}
+
+class DatabaseNameException implements Exception {
+  const DatabaseNameException();
+
+  @override
+  String toString() => 'Invalid database name';
+}
+
+/// A project's `db_host` is another machine, which the app cannot manage.
+class RemoteDbHostException implements Exception {
+  final String host;
+
+  const RemoteDbHostException(this.host);
+
+  @override
+  String toString() => 'The database server is on $host';
+}
+
+/// No running container serves the project's `db_port`.
+class NoPostgresContainerException implements Exception {
+  final int? port;
+
+  const NoPostgresContainerException(this.port);
+
+  @override
+  String toString() => 'No running PostgreSQL container (port: $port)';
+}
+
+/// The database already holds tables: initializing it would overwrite data.
+class DatabaseInUseException implements Exception {
+  final String name;
+
+  const DatabaseInUseException(this.name);
+
+  @override
+  String toString() => 'Database $name already holds data';
+}
+
+class PostgresCommandException implements Exception {
+  final String message;
+
+  const PostgresCommandException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Docker did not say which containers exist, so creating one is not safe.
+class DockerUnreachableException implements Exception {
+  final String reason;
+
+  const DockerUnreachableException(this.reason);
+
+  @override
+  String toString() => 'Docker did not answer: $reason';
+}
+
+/// Starting a new project would replace this container.
+class PostgresContainerExistsException implements Exception {
+  final String name;
+
+  /// The folder of its Compose project, empty when it has none.
+  final String folder;
+
+  const PostgresContainerExistsException(this.name, this.folder);
+
+  @override
+  String toString() => 'Container $name already exists ($folder)';
+}
+
+/// The project files are in [projectDir], but its container did not start.
+class PostgresStartException implements Exception {
+  final String projectDir;
+  final String reason;
+
+  const PostgresStartException(this.projectDir, this.reason);
+
+  @override
+  String toString() => 'PostgreSQL in $projectDir did not start: $reason';
+}
 
 /// Represents a detected PostgreSQL server instance
 class PgServerInfo {
   final PgServerSource source;
   final int port;
+
+  /// False when [port] is only the default, because the container cannot be
+  /// reached from this machine.
+  final bool portPublished;
   final bool isReady;
 
   /// Docker-specific fields
@@ -24,6 +123,7 @@ class PgServerInfo {
   const PgServerInfo({
     required this.source,
     required this.port,
+    this.portPublished = true,
     required this.isReady,
     this.containerName,
     this.imageName,
@@ -200,14 +300,15 @@ class PostgresService {
 
   /// Running Docker server to run `psql`/`createdb` in. Several Postgres
   /// containers can run at once; the first one in `docker ps` order is not
-  /// necessarily the project's (its `db_user` role may not exist there), so a
-  /// container whose host port equals the project's `db_port` wins.
+  /// necessarily the project's, so with a known `db_port` only the container on
+  /// that host port counts.
   static PgServerInfo? pickRunningDockerServer(List<PgServerInfo> servers,
       {int? preferPort}) {
     final running = servers
         .where((s) =>
             s.source == PgServerSource.docker &&
             s.containerRunning == true &&
+            s.portPublished &&
             s.containerName != null)
         .toList();
     if (running.isEmpty) return null;
@@ -215,8 +316,82 @@ class PostgresService {
       for (final s in running) {
         if (s.port == preferPort) return s;
       }
+      return null;
     }
     return running.first;
+  }
+
+  /// Name of the running container that holds the databases of [server].
+  /// Throws [LocalSocketException], [RemoteDbHostException] or
+  /// [NoPostgresContainerException].
+  static Future<String> containerFor(OdooDbServer server) async {
+    if (server.usesSocket) throw const LocalSocketException();
+    if (!server.isLocal) throw RemoteDbHostException(server.host);
+    final found =
+        pickRunningDockerServer(await detectServers(), preferPort: server.port);
+    if (found == null) throw NoPostgresContainerException(server.port);
+    return found.containerName!;
+  }
+
+  static const userTableCount = 'SELECT count(*) FROM pg_class c '
+      'JOIN pg_namespace n ON n.oid = c.relnamespace '
+      "WHERE c.relkind IN ('r','p') "
+      "AND n.nspname NOT IN ('pg_catalog','information_schema') "
+      "AND n.nspname NOT LIKE 'pg_toast%';";
+
+  // Odoo splits a name at commas; psql reads `=` and `://` as a connection.
+  static final _databaseName = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$');
+
+  static Future<List<String>> listDatabases(
+      String container, String user) async {
+    final names = await _query(
+        container,
+        user,
+        'postgres',
+        'SELECT datname FROM pg_database WHERE datistemplate = false '
+            "AND datname NOT IN ('postgres') ORDER BY datname;");
+    return const LineSplitter()
+        .convert(names)
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty)
+        .toList();
+  }
+
+  /// Creates [name]. Returns false when it already exists but holds no table.
+  /// Throws [DatabaseInUseException] when it holds any, and
+  /// [DatabaseNameException] for a name that Odoo or psql would misread.
+  static Future<bool> createDatabase(
+      String container, String user, String name) async {
+    if (!_databaseName.hasMatch(name)) throw const DatabaseNameException();
+    // Empty, but not the project's: the server itself uses them.
+    if (const {'postgres', 'template0', 'template1'}.contains(name)) {
+      throw DatabaseInUseException(name);
+    }
+    final docker = await PlatformService.dockerPath;
+    final result = await runCommand(docker, [
+      'exec', container, 'createdb', '-U', user, //
+      '--maintenance-db=postgres', '--', name,
+    ]);
+    if (result.isSuccess) return true;
+    if (!result.stderr.contains('already exists')) {
+      throw PostgresCommandException('$container: ${result.stderr}');
+    }
+    final tables = await _query(container, user, name, userTableCount);
+    if (tables != '0') throw DatabaseInUseException(name);
+    return false;
+  }
+
+  static Future<String> _query(
+      String container, String user, String database, String sql) async {
+    final docker = await PlatformService.dockerPath;
+    final result = await runCommand(docker, [
+      'exec', container, 'psql', '-X', '-U', user, '-d', database, //
+      '-t', '-A', '-c', sql,
+    ]);
+    if (!result.isSuccess) {
+      throw PostgresCommandException('$container: ${result.stderr}');
+    }
+    return result.stdout.trim();
   }
 
   static Future<List<PgServerInfo>> detectServers() async {
@@ -227,11 +402,10 @@ class PostgresService {
     return [...results[0], ...results[1]];
   }
 
-  static Future<ProcessResult?> _runWithTimeout(
+  static Future<CommandResult?> _runWithTimeout(
       String exe, List<String> args) async {
     try {
-      return await Process.run(exe, args, runInShell: true)
-          .timeout(_detectTimeout);
+      return await runCommand(exe, args).timeout(_detectTimeout);
     } catch (_) {
       return null;
     }
@@ -271,8 +445,9 @@ class PostgresService {
             // Try to get port from container inspect
             hostPort = await _getContainerPort(
                 docker, (json['Names'] ?? '').toString());
-            hostPort ??= 5432; // default
           }
+          final published = hostPort != null;
+          hostPort ??= 5432; // default
 
           final containerName = (json['Names'] ?? '').toString();
 
@@ -282,6 +457,7 @@ class PostgresService {
           servers.add(PgServerInfo(
             source: PgServerSource.docker,
             port: hostPort,
+            portPublished: published,
             isReady: isReady,
             containerName: containerName,
             imageName: (json['Image'] ?? '').toString(),
@@ -443,80 +619,52 @@ class PostgresService {
   static Future<bool> _checkPgReady(int port) async {
     try {
       final pgReady = await pgIsReadyPath;
-      final result = await Process.run(
+      final result = await runCommand(
         pgReady,
         ['-h', 'localhost', '-p', port.toString(), '-t', '1'],
-        runInShell: true,
       ).timeout(const Duration(seconds: 3));
-      return result.exitCode == 0;
+      return result.isSuccess;
     } catch (_) {
       return false;
     }
   }
 
-  // ── Docker Container Controls ──
+  // ── Server Controls ──
 
-  /// Start a Docker container
-  static Future<bool> startContainer(String containerName) async {
-    try {
-      final docker = await PlatformService.dockerPath;
-      final result = await Process.run(
-          docker, ['start', containerName],
-          runInShell: true);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
+  /// Each returns why it failed, null when it worked.
+  static Future<String?> startContainer(String name) => _docker('start', name);
+
+  static Future<String?> stopContainer(String name) => _docker('stop', name);
+
+  static Future<String?> restartContainer(String name) =>
+      _docker('restart', name);
+
+  static Future<String?> _docker(String command, String name) async =>
+      _control(await PlatformService.dockerPath, [command, name]);
+
+  /// [serviceName] as detected: a Homebrew formula carries its version
+  /// (`postgresql@16`), a Windows service too.
+  static Future<String?> startLocalService(String? serviceName) async {
+    if (PlatformService.isMacOS) {
+      return _control(await PlatformService.brewPath,
+          ['services', 'start', serviceName ?? 'postgresql']);
     }
+    if (PlatformService.isLinux) {
+      return _control('pkexec', ['systemctl', 'start', 'postgresql']);
+    }
+    return _control('net', ['start', serviceName ?? 'postgresql']);
   }
 
-  /// Stop a Docker container
-  static Future<bool> stopContainer(String containerName) async {
+  static Future<String?> _control(String executable, List<String> args) async {
     try {
-      final docker = await PlatformService.dockerPath;
-      final result = await Process.run(
-          docker, ['stop', containerName],
-          runInShell: true);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Restart a Docker container
-  static Future<bool> restartContainer(String containerName) async {
-    try {
-      final docker = await PlatformService.dockerPath;
-      final result = await Process.run(
-          docker, ['restart', containerName],
-          runInShell: true);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Start local PostgreSQL service
-  static Future<bool> startLocalService() async {
-    try {
-      if (PlatformService.isMacOS) {
-        final brew = await PlatformService.brewPath;
-        final result = await Process.run(
-            brew, ['services', 'start', 'postgresql'],
-            runInShell: true);
-        return result.exitCode == 0;
-      } else if (PlatformService.isLinux) {
-        final result = await Process.run(
-            'pkexec', ['systemctl', 'start', 'postgresql'],
-            runInShell: true);
-        return result.exitCode == 0;
-      } else {
-        final result = await Process.run(
-            'net', ['start', 'postgresql'],
-            runInShell: true);
-        return result.exitCode == 0;
-      }
-    } catch (_) {
-      return false;
+      final result = await runCommand(executable, args);
+      if (result.isSuccess) return null;
+      final detail = result.stderr.trim().isNotEmpty
+          ? result.stderr.trim()
+          : result.stdout.trim();
+      return detail.isNotEmpty ? detail : 'exit code ${result.exitCode}';
+    } catch (e) {
+      return '$e';
     }
   }
 
@@ -531,18 +679,139 @@ class PostgresService {
         .join();
   }
 
-  /// Initialize a PostgreSQL Docker project
+  /// Test-only seam: `compose up` would create a real container.
+  @visibleForTesting
+  static Future<CommandResult> Function(String executable, List<String> args,
+      {String? workingDirectory}) runCommand = CommandRunner.run;
+
+  /// Initialize a PostgreSQL Docker project.
+  ///
+  /// Creates nothing and throws [FolderTakenException] when the folder is in
+  /// use, [PostgresContainerExistsException] when a container would be replaced,
+  /// or [DockerUnreachableException].
+  ///
+  /// Throws [PostgresStartException] when the files were written but the
+  /// container did not start. Pass its `projectDir` as [retryDir] to try again:
+  /// only then are existing files rewritten.
   static Future<String> initProject({
     required String baseDir,
     required String dbUser,
     required String dbPassword,
     required int hostPort,
     required void Function(String line) onOutput,
+    String? retryDir,
   }) async {
     final projectDir = p.join(baseDir, 'postgresql');
+    NewFolder? folder;
+    if (projectDir != retryDir) {
+      folder = await NewFolder.claim(projectDir);
+    } else if (await _hasData(projectDir)) {
+      // The database keeps the password it was created with.
+      throw FolderTakenException(projectDir);
+    }
+    await _refuseToReplaceContainer(projectDir);
     onOutput('[+] Creating PostgreSQL Docker project...');
     onOutput('[+] Directory: $projectDir');
 
+    try {
+      await _writeProject(projectDir, dbUser, dbPassword, hostPort, onOutput);
+    } catch (_) {
+      // Without this a retry would be refused.
+      try {
+        await folder?.undo();
+      } catch (e) {
+        onOutput('[WARN] Could not remove $projectDir: $e');
+      }
+      rethrow;
+    }
+
+    // Run docker compose up -d
+    onOutput('[+] Starting container...');
+    final docker = await PlatformService.dockerPath;
+    final result = await runCommand(docker, ['compose', 'up', '-d'],
+        workingDirectory: projectDir);
+    if (!result.isSuccess) {
+      throw PostgresStartException(
+          projectDir,
+          result.stderr.isNotEmpty
+              ? result.stderr
+              : 'exit code ${result.exitCode}');
+    }
+    onOutput('[+] PostgreSQL container started successfully!');
+    onOutput('[+] Connection: psql -h localhost -p $hostPort -U $dbUser');
+
+    return projectDir;
+  }
+
+  static Future<bool> _hasData(String projectDir) async {
+    final data = Directory(p.join(projectDir, 'data'));
+    try {
+      return await data.exists() && !await data.list().isEmpty;
+    } on FileSystemException {
+      // On Linux the folder belongs to the user of the container.
+      return true;
+    }
+  }
+
+  /// Compose finds its containers by project name, which is the folder name and
+  /// so the same for every base directory, and recreates one whose settings
+  /// differ. The container name is unique on the machine.
+  static Future<void> _refuseToReplaceContainer(String projectDir) async {
+    final docker = await PlatformService.dockerPath;
+    final CommandResult result;
+    try {
+      result = await runCommand(docker, ['ps', '-a', '--format', '{{json .}}'])
+          .timeout(const Duration(seconds: 15));
+    } on TimeoutException {
+      throw const DockerUnreachableException('timeout');
+    }
+    if (!result.isSuccess) {
+      throw DockerUnreachableException(result.stderr.isNotEmpty
+          ? result.stderr
+          : 'exit code ${result.exitCode}');
+    }
+    for (final line in const LineSplitter().convert(result.stdout)) {
+      if (line.trim().isEmpty) continue;
+      final container = jsonDecode(line) as Map<String, dynamic>;
+      final names = (container['Names'] ?? '').toString();
+      final labels = (container['Labels'] ?? '').toString();
+      // "key=value,key=value" without escaping: a folder may hold a comma.
+      String label(String key) =>
+          RegExp('(?:^|,)${RegExp.escape(key)}=(.*?)(?=,[^,=]+=|\$)')
+              .firstMatch(labels)
+              ?.group(1) ??
+          '';
+      final folder = label('com.docker.compose.project.working_dir');
+      final sameProject = label('com.docker.compose.project') ==
+          p.basename(projectDir);
+      if (!sameProject &&
+          !names.split(',').contains(PostgresTemplates.containerName)) {
+        continue;
+      }
+      if (!await _isSameFolder(folder, projectDir)) {
+        throw PostgresContainerExistsException(names, folder);
+      }
+    }
+  }
+
+  static Future<bool> _isSameFolder(String a, String b) async {
+    if (a.isEmpty) return false;
+    if (p.equals(a, b)) return true;
+    try {
+      return await Directory(a).resolveSymbolicLinks() ==
+          await Directory(b).resolveSymbolicLinks();
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  static Future<void> _writeProject(
+    String projectDir,
+    String dbUser,
+    String dbPassword,
+    int hostPort,
+    void Function(String line) onOutput,
+  ) async {
     // Create directory
     final dir = Directory(projectDir);
     if (!await dir.exists()) {
@@ -556,7 +825,8 @@ class PostgresService {
 
     // Write .env
     onOutput('[+] Writing .env');
-    await File(p.join(projectDir, '.env')).writeAsString(
+    await StorageService.writePrivateFile(
+        p.join(projectDir, '.env'),
         PostgresTemplates.envFile(
       user: dbUser,
       password: dbPassword,
@@ -567,26 +837,6 @@ class PostgresService {
     onOutput('[+] Writing postgresql.conf');
     await File(p.join(projectDir, 'postgresql.conf'))
         .writeAsString(PostgresTemplates.postgresqlConf());
-
-    // Run docker compose up -d
-    final docker = await PlatformService.dockerPath;
-    onOutput('[+] Starting container...');
-    final composeResult = await Process.run(
-      docker,
-      ['compose', 'up', '-d'],
-      workingDirectory: projectDir,
-      runInShell: true,
-    );
-    if (composeResult.exitCode == 0) {
-      onOutput('[+] PostgreSQL container started successfully!');
-      onOutput('[+] Connection: psql -h localhost -p $hostPort -U $dbUser');
-    } else {
-      final stderr = composeResult.stderr.toString().trim();
-      if (stderr.isNotEmpty) onOutput('[WARN] $stderr');
-      onOutput('[ERROR] Failed to start container (exit code ${composeResult.exitCode})');
-    }
-
-    return projectDir;
   }
 
   /// Default values for new project
@@ -641,68 +891,16 @@ class PostgresService {
   }
 
   static Future<int> install(void Function(String line) onOutput, {int? version}) async {
-    final cmd = await installCommand(version: version);
-    onOutput('[+] Running: ${cmd.description}');
-    onOutput('');
-
-    try {
-      final process = await Process.start(
-        cmd.executable,
-        cmd.args,
-        runInShell: true,
-      );
-
-      String lastLine = '';
-      final stdoutDone =
-          process.stdout.transform(utf8.decoder).listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder &&
-              lastLine == cleaned) {
-            continue;
-          }
-          lastLine = cleaned;
-          onOutput(cleaned);
-        }
-      }).asFuture();
-
-      final stderrDone =
-          process.stderr.transform(utf8.decoder).listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder &&
-              lastLine == cleaned) {
-            continue;
-          }
-          lastLine = cleaned;
-          onOutput('[WARN] $cleaned');
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
-
-      if (exitCode == 0) {
-        onOutput('');
-        onOutput('[+] PostgreSQL client tools installed successfully!');
-        if (PlatformService.isWindows) {
-          onOutput('');
-          onOutput('[+] Note: This also installs PostgreSQL server.');
-          onOutput('[+] If you only need client tools (for Docker), you can stop the local server:');
-          onOutput('[+]   sc stop postgresql-x64-17');
-          onOutput('[+]   sc config postgresql-x64-17 start=demand');
-        }
-      } else {
-        onOutput('');
-        onOutput('[ERROR] Installation failed with exit code $exitCode');
-      }
-
-      return exitCode;
-    } catch (e) {
-      onOutput('[ERROR] $e');
-      return -1;
+    final exitCode = await runInstaller(
+        await installCommand(version: version), onOutput,
+        done: 'PostgreSQL client tools installed successfully!');
+    if (exitCode == 0 && PlatformService.isWindows) {
+      onOutput('');
+      onOutput('[+] Note: This also installs PostgreSQL server.');
+      onOutput('[+] If you only need client tools (for Docker), you can stop the local server:');
+      onOutput('[+]   sc stop postgresql-x64-17');
+      onOutput('[+]   sc config postgresql-x64-17 start=demand');
     }
+    return exitCode;
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:odoo_auto_config/services/git_process.dart';
+import 'package:odoo_auto_config/services/git_pull_rebase_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 
@@ -16,6 +17,9 @@ typedef BranchesResult = ({
   int behindRemote,
   int aheadRemote,
   bool hasUpstream,
+
+  /// A shallow clone that only follows the branch it was cloned with.
+  bool onlyClonedBranch,
 });
 
 /// Divergence of the current branch against its upstream.
@@ -36,52 +40,267 @@ typedef LocalGitStatus = ({String branch, int changedFiles});
 /// confident zero.
 typedef FetchedDivergence = ({bool fetchFailed, UpstreamDivergence divergence});
 
-/// Result of cleaning stale branches (fetch --prune + find gone).
-typedef StaleBranchesResult = ({List<String> staleBranches, String output});
+/// A local branch whose upstream is gone. [sha] is the commit it was on and
+/// [unpushed] the number of its commits that are on no remote, null when that
+/// could not be counted.
+typedef StaleBranch = ({String name, String sha, int? unpushed});
+
+/// Result of looking for stale branches. [error]: the look did not work, so an
+/// empty list does not mean that there are none.
+typedef StaleBranchesResult = ({List<StaleBranch> branches, String? error});
+
+/// What deleting a branch here and on origin would lose: [onlyCopies] is the
+/// number of commits that no other branch or tag has. With an [error] that is not
+/// known. The hashes are the ones that were counted, null when there is none.
+typedef DeleteCheck = ({
+  int onlyCopies,
+  String? error,
+  String? localSha,
+  String? remoteSha,
+});
 
 /// Result of merging branches.
 typedef MergeResult = ({bool success, String output, String currentBranch});
 
+enum HeadProblemKind {
+  /// HEAD is on another branch than the one on screen.
+  otherBranch,
+
+  /// HEAD is on no branch.
+  detached,
+
+  /// A rebase, `git am`, merge, cherry-pick, revert or conflict is not finished.
+  busy,
+}
+
+/// Why nothing was done: the repo is not on the branch the user sees.
+class HeadProblem implements Exception {
+  final HeadProblemKind kind;
+  final String expected;
+
+  /// The branch HEAD is on, empty when it is on none.
+  final String actual;
+
+  const HeadProblem(this.kind, {required this.expected, this.actual = ''});
+
+  @override
+  String toString() =>
+      'HeadProblem(${kind.name}, expected: $expected, actual: $actual)';
+}
+
+typedef _Refspec = ({String raw, String source, String target});
+
 /// Stateless service for common git branch operations.
 /// Handles only git commands — UI (dialogs, setState) stays in the caller.
 class GitBranchService {
-  /// Ensure origin fetches all remote branches, even for repos cloned with
-  /// `--single-branch`.
-  static Future<void> ensureOriginFetchesAllBranches(String workingDir) async {
-    final currentRefspec = await runGit(
-      ['config', '--get-all', 'remote.origin.fetch'],
+  /// The branch HEAD is on, also before its first commit; null when it is on
+  /// none. Not with `--short`: that says `heads/x` when a tag is called `x` too.
+  static Future<String?> headBranch(String workingDir) async {
+    final result = await runGit(
+      ['symbolic-ref', '-q', 'HEAD'],
       workingDir: workingDir,
     );
-    if (currentRefspec.exitCode != 0) return;
+    const prefix = 'refs/heads/';
+    final ref = (result.stdout as String).trim();
+    return result.exitCode == 0 && ref.startsWith(prefix)
+        ? ref.substring(prefix.length)
+        : null;
+  }
 
-    const fullRefspec = '+refs/heads/*:refs/remotes/origin/*';
-    final refspecs = (currentRefspec.stdout as String)
-        .split('\n')
-        .map((line) => line.trim())
-        .where((line) => line.isNotEmpty)
-        .toList();
-
-    if (refspecs.length == 1 && refspecs.first == fullRefspec) {
-      return;
+  /// Throws a [HeadProblem] unless HEAD is on [branch], the one the user sees: it
+  /// may have been switched in a terminal since. Call it right before anything
+  /// that works on "the current branch".
+  ///
+  /// [idle]: the repo must not be in the middle of a merge or rebase either.
+  static Future<void> requireHead(
+    String workingDir,
+    String branch, {
+    bool idle = false,
+  }) async {
+    final actual = await headBranch(workingDir);
+    // First, because a rebase also detaches HEAD.
+    if (idle && await GitPullRebaseService.isBusy(workingDir)) {
+      throw HeadProblem(HeadProblemKind.busy,
+          expected: branch, actual: actual ?? '');
     }
+    if (actual == null) {
+      throw HeadProblem(HeadProblemKind.detached, expected: branch);
+    }
+    if (actual != branch) {
+      throw HeadProblem(HeadProblemKind.otherBranch,
+          expected: branch, actual: actual);
+    }
+  }
 
-    await runGit(
-      ['config', '--unset-all', 'remote.origin.fetch'],
+  static Future<bool> isShallow(String workingDir) async {
+    final result = await runGit(
+      ['rev-parse', '--is-shallow-repository'],
       workingDir: workingDir,
     );
-    await runGit(
-      ['config', '--add', 'remote.origin.fetch', fullRefspec],
+    return (result.stdout as String).trim() == 'true';
+  }
+
+  /// What `git fetch origin` fetches and where it is stored. [_Refspec.source] of
+  /// an exclusion starts with `^`; without a target nothing is stored.
+  static Future<List<_Refspec>> _fetchRefspecs(String workingDir) async {
+    final result = await runGit(
+      ['config', '--get-all', _fetchKey],
       workingDir: workingDir,
+    );
+    if (result.exitCode != 0) return const [];
+    return [
+      for (final line in LineSplitter.split(result.stdout as String))
+        if (line.trim() case final raw when raw.isNotEmpty) _parseRefspec(raw),
+    ];
+  }
+
+  static _Refspec _parseRefspec(String raw) {
+    final [source, ...target] =
+        (raw.startsWith('+') ? raw.substring(1) : raw).split(':');
+    return (raw: raw, source: source, target: target.join(':'));
+  }
+
+  static const _fetchKey = 'remote.origin.fetch';
+  static final _allBranches =
+      _parseRefspec('+refs/heads/*:refs/remotes/origin/*');
+
+  static const _onOrigin = 'refs/remotes/origin/';
+
+  /// Fetches only [branch], written as a pattern: git refuses every fetch and pull
+  /// once a branch that is named plainly is gone from origin. The place of the `*`
+  /// lets nearly no other branch match, and the server only has to list what starts
+  /// with `refs/h`, not every pull request. `threads/<branch>` does match and is
+  /// stored a second time, below `refs/remotes/eads/`.
+  static _Refspec _onlyBranch(String branch) =>
+      _parseRefspec('+refs/h*eads/$branch:refs/remotes/*origin/$branch');
+
+  static bool _same(_Refspec a, _Refspec b) =>
+      a.source == b.source && a.target == b.target;
+
+  /// Let origin fetch all remote branches, also in a repo cloned with
+  /// `--single-branch`. Keeps what the user configured, except that a branch named
+  /// plainly is covered by the full refspec or written as [_onlyBranch].
+  ///
+  /// Not in a shallow clone: that would download the history of every branch.
+  static Future<void> ensureOriginFetchesAllBranches(String workingDir) async {
+    final refspecs = await _fetchRefspecs(workingDir);
+    if (refspecs.isEmpty) return;
+    var all = refspecs.any((refspec) => _same(refspec, _allBranches));
+    if (!all && !await isShallow(workingDir)) {
+      // Git refuses every fetch once two sources have the same target. That can
+      // only happen when one is stored under another name than its own. Pull
+      // requests are usually kept as origin/pr/<number>, which no branch is called.
+      final renames = refspecs.any((refspec) =>
+          refspec.target.startsWith(_onOrigin) &&
+          !refspec.source.startsWith('refs/pull/') &&
+          refspec.source !=
+              'refs/heads/${refspec.target.substring(_onOrigin.length)}');
+      all = !renames && await _addRefspec(workingDir, _allBranches);
+    }
+    for (final refspec in refspecs) {
+      if (!refspec.target.startsWith(_onOrigin)) continue;
+      final branch = refspec.target.substring(_onOrigin.length);
+      if (branch.contains('*') || refspec.source != 'refs/heads/$branch') {
+        continue;
+      }
+      final only = _onlyBranch(branch);
+      if (all ||
+          refspecs.any((other) => _same(other, only)) ||
+          await _addRefspec(workingDir, only)) {
+        await _removeRefspec(workingDir, refspec);
+      }
+    }
+  }
+
+  static Future<bool> _addRefspec(String workingDir, _Refspec refspec) async {
+    final result = await runGit(
+      ['config', '--add', _fetchKey, refspec.raw],
+      workingDir: workingDir,
+      shell: false,
+    );
+    return result.exitCode == 0;
+  }
+
+  static Future<void> _removeRefspec(String workingDir, _Refspec refspec) async {
+    final escaped = refspec.raw.replaceAllMapped(
+        RegExp(r'[.\[\]{}()*+?^$|\\]'), (match) => '\\${match[0]}');
+    await runGit(
+      ['config', '--unset-all', _fetchKey, '^$escaped\$'],
+      workingDir: workingDir,
+      shell: false,
     );
   }
 
-  /// Expand fetch refspec if needed, then fetch + prune remote branches.
-  static Future<void> fetchAllBranches(String workingDir) async {
-    await ensureOriginFetchesAllBranches(workingDir);
+  /// Call after [branch] was pushed to origin. A shallow or single-branch clone
+  /// only knows the branch it was made from: git would go on as if this one was
+  /// not on origin.
+  static Future<void> rememberPublished(
+    String workingDir,
+    String branch,
+  ) async {
+    final source = 'refs/heads/$branch';
+    final target = '$_onOrigin$branch';
+    final only = _onlyBranch(branch);
+    final stored = (await _fetchRefspecs(workingDir)).any((refspec) {
+      if (refspec.target.isEmpty) return false;
+      if (refspec.target == target || _same(refspec, only)) return true;
+      // Another branch as [_onlyBranch].
+      if (refspec.source.startsWith('refs/h*eads/')) return false;
+      final [start, ...end] = refspec.source.split('*');
+      return end.isEmpty
+          ? start == source
+          : source.length >= start.length + end.single.length &&
+              source.startsWith(start) &&
+              source.endsWith(end.single);
+    });
+    if (stored) return;
+    await _addRefspec(workingDir, only);
+    // Not from the local branch: it may have got a commit during the push.
     await runGit(
-      ['fetch', '--prune', '--quiet', 'origin'],
+      ['fetch', '--quiet', '--refmap=', 'origin', '+$source:$target'],
+      workingDir: workingDir,
+      shell: false,
+    );
+  }
+
+  /// Fetch and prune the branches of origin. Returns why it failed: what is known
+  /// about origin is then old. A repo without origin has nothing to fetch.
+  ///
+  /// Only touches `refs/remotes/`: with a refspec into `refs/heads/`, as in a
+  /// mirror, a plain `git fetch --prune` deletes the branches origin lacks.
+  static Future<String?> fetchAllBranches(String workingDir) async {
+    final origin = await runGit(
+      ['config', '--get', 'remote.origin.url'],
       workingDir: workingDir,
     );
+    if (origin.exitCode == 1) return null;
+    await ensureOriginFetchesAllBranches(workingDir);
+    final refspecs = [
+      for (final refspec in await _fetchRefspecs(workingDir))
+        if (refspec.source.startsWith('^') ||
+            refspec.target.startsWith('refs/remotes/'))
+          refspec,
+    ];
+    if (refspecs.every((refspec) => refspec.source.startsWith('^'))) return null;
+    final result = await runGit(
+      [
+        'fetch',
+        '--prune',
+        '--quiet',
+        // Or git also stores them where the configured refspecs say.
+        '--refmap=',
+        'origin',
+        for (final refspec in refspecs) refspec.raw,
+      ],
+      workingDir: workingDir,
+      shell: false,
+    );
+    return result.exitCode == 0 ? null : _failure(result);
+  }
+
+  static String _failure(ProcessResult result) {
+    final reason = (result.stderr as String).trim();
+    return reason.isEmpty ? 'git exit code ${result.exitCode}' : reason;
   }
 
   /// Single source of truth for the local-only part of git status.
@@ -97,17 +316,21 @@ class GitBranchService {
   /// comparing against remote refs, and the probe it uses reports two states
   /// ambiguously: an unborn HEAD comes back `''`, and a detached HEAD comes back
   /// as the literal `'HEAD'`, which reads like an ordinary branch name. To ask
-  /// "is HEAD actually sitting on branch X" use `symbolic-ref --short HEAD`, as
-  /// [publishBranch] does — see the comment there for the measured exit codes
-  /// and for what went wrong when a weaker probe gated the empty commit.
+  /// "is HEAD actually sitting on branch X" use [headBranch] or [requireHead];
+  /// the comment in [publishBranch] has the measured exit codes and what went
+  /// wrong when a weaker probe gated the empty commit.
   static Future<LocalGitStatus> loadLocalStatus(String workingDir) async {
     final branchResult = await runGit(
       ['rev-parse', '--abbrev-ref', 'HEAD'],
       workingDir: workingDir,
     );
-    final branch = branchResult.exitCode == 0
+    var branch = branchResult.exitCode == 0
         ? (branchResult.stdout as String).trim()
         : '';
+    // Git's answer for `x` when a tag is called `x` too.
+    if (branch.startsWith('heads/')) {
+      branch = await headBranch(workingDir) ?? branch;
+    }
 
     final statusResult = await runGit(
       ['status', '--porcelain'],
@@ -267,6 +490,7 @@ class GitBranchService {
         behindRemote: 0,
         aheadRemote: 0,
         hasUpstream: false,
+        onlyClonedBranch: false,
       );
     }
 
@@ -277,7 +501,7 @@ class GitBranchService {
             .split('\n')
             .map((b) => b.trim())
             .where((b) => b.isNotEmpty)) {
-      if (ref.contains('HEAD')) continue;
+      if (ref == 'refs/remotes/origin/HEAD') continue;
       if (ref.startsWith('refs/heads/')) {
         localBranches.add(ref.substring('refs/heads/'.length));
       } else if (ref.startsWith('refs/remotes/origin/')) {
@@ -300,13 +524,17 @@ class GitBranchService {
       behindRemote: divergence.behind,
       aheadRemote: divergence.ahead,
       hasUpstream: divergence.hasUpstream,
+      onlyClonedBranch: await isShallow(workingDir) &&
+          !(await _fetchRefspecs(workingDir))
+              .any((refspec) => _same(refspec, _allBranches)),
     );
   }
 
   /// Push the current branch to its already-configured upstream.
   ///
   /// Only valid when the branch has an upstream (see [BranchesResult.hasUpstream]);
-  /// for a brand-new local branch use [publishBranch] instead.
+  /// for a brand-new local branch use [publishBranch] instead. Works on whatever
+  /// HEAD is on, so call [requireHead] first.
   static Future<GitResult> pushCurrentBranch(String workingDir) async {
     final result = await runGit(['push'], workingDir: workingDir);
     // git push writes progress + rejection reasons to stderr, so surface both
@@ -329,28 +557,123 @@ class GitBranchService {
     );
   }
 
-  /// Switch to an existing branch.
+  /// Switch to an existing branch. One that is only on origin gets a local
+  /// branch that follows it.
   static Future<GitResult> switchBranch(
     String workingDir,
     String branch,
   ) async {
-    final result = await runGit(['checkout', branch], workingDir: workingDir);
+    // Not left to `git checkout`: it would take a tag of that name.
+    final onOrigin = 'refs/remotes/origin/$branch';
+    if (!await _refExists(workingDir, 'refs/heads/$branch') &&
+        await _refExists(workingDir, onOrigin)) {
+      return createBranch(workingDir, branch, baseBranch: onOrigin);
+    }
+    final result = await _checkout(workingDir, branch);
     if (result.exitCode == 0) {
       return (success: true, output: 'Switched to $branch');
     }
     return (success: false, output: (result.stderr as String).trim());
   }
 
+  /// `--`: a file or folder may have the name of the branch.
+  static Future<ProcessResult> _checkout(String workingDir, String branch) =>
+      runGit(['checkout', branch, '--'], workingDir: workingDir, shell: false);
+
+  /// Switch to [branch]. When it exists neither here nor on any remote, create it
+  /// from HEAD.
+  static Future<GitResult> switchOrCreateBranch(
+    String workingDir,
+    String branch,
+  ) async {
+    final switched = await switchBranch(workingDir, branch);
+    if (switched.success) return switched;
+    final known = await runGit(
+      ['for-each-ref', 'refs/heads/$branch', 'refs/remotes/*/$branch'],
+      workingDir: workingDir,
+      shell: false,
+    );
+    final missing =
+        known.exitCode == 0 && (known.stdout as String).trim().isEmpty;
+    return missing ? createBranch(workingDir, branch) : switched;
+  }
+
+  static Future<bool> _refExists(String workingDir, String ref) async {
+    final result = await runGit(
+      ['show-ref', '--verify', '--quiet', ref],
+      workingDir: workingDir,
+      shell: false,
+    );
+    return result.exitCode == 0;
+  }
+
+  /// Bring [branch], which is not checked out, up to date with its upstream, or
+  /// with the same name on origin. Returns git's exit code.
+  ///
+  /// Only as a fast-forward, and without touching the working tree or the stash.
+  /// Git itself refuses when the branch has diverged or is checked out.
+  static Future<int> fastForwardBranch(
+    String workingDir,
+    String branch, {
+    required void Function(String line) onOutput,
+  }) async {
+    // Not `%(upstream)`: that is empty for a remote given as a URL.
+    Future<String> config(String key) async {
+      final result = await runGit(
+        ['config', '--get', 'branch.$branch.$key'],
+        workingDir: workingDir,
+        shell: false,
+      );
+      return (result.stdout as String).trim();
+    }
+
+    var remote = await config('remote');
+    var ref = await config('merge');
+    if (remote.isEmpty || ref.isEmpty) {
+      remote = 'origin';
+      ref = 'refs/heads/$branch';
+    }
+    final output = <String>[];
+    final exitCode = await runGitWithInput(
+      // A user's `fetch.prune` must not apply to the local branch.
+      ['fetch', '--no-prune', remote, '$ref:refs/heads/$branch'],
+      root: workingDir,
+      onOutput: output.add,
+    );
+    if (exitCode == 1) {
+      // Also refused when there are only new local commits: nothing to pull.
+      final upToDate = await runGit(
+        ['merge-base', '--is-ancestor', 'FETCH_HEAD', 'refs/heads/$branch'],
+        workingDir: workingDir,
+        shell: false,
+      );
+      if (upToDate.exitCode == 0) return 0;
+    }
+    output.forEach(onOutput);
+    return exitCode;
+  }
+
   /// Create a new branch and switch to it.
-  /// If [baseBranch] is provided, creates from that branch instead of HEAD.
+  /// If [baseBranch] is provided, creates from that branch instead of HEAD. Pass
+  /// a full ref (`refs/heads/x`): a plain name may also be a tag.
+  ///
+  /// The new branch only follows a remote branch of its own name; otherwise a
+  /// push of the new branch would be meant for the branch it was made from.
   static Future<GitResult> createBranch(
     String workingDir,
     String name, {
     String? baseBranch,
   }) async {
     final result = await runGit(
-      ['checkout', '-b', name, if (baseBranch != null) baseBranch],
+      [
+        'checkout',
+        if (baseBranch != 'refs/remotes/origin/$name') '--no-track',
+        '-b',
+        name,
+        if (baseBranch != null) baseBranch,
+      ],
       workingDir: workingDir,
+      shell: false,
     );
     if (result.exitCode == 0) {
       return (success: true, output: 'Created and switched to $name');
@@ -358,41 +681,138 @@ class GitBranchService {
     return (success: false, output: (result.stderr as String).trim());
   }
 
-  /// Delete a local branch. Use [force] for `-D` (force delete unmerged).
+  static Future<String?> _sha(String workingDir, String ref) async {
+    final result = await runGit(
+      ['rev-parse', '-q', '--verify', '$ref^{commit}'],
+      workingDir: workingDir,
+      shell: false,
+    );
+    return result.exitCode == 0 ? (result.stdout as String).trim() : null;
+  }
+
+  /// Look at what is lost when [branch] is deleted here AND on origin. Git does
+  /// not say it: `git branch -d` is content when the commits are on origin.
+  static Future<DeleteCheck> checkDelete(
+    String workingDir,
+    String branch,
+  ) async {
+    final onOrigin = 'refs/remotes/origin/$branch';
+    // Another branch of origin only counts as a copy while it still is there.
+    final fetchError = await fetchAllBranches(workingDir);
+    // With both sides: a plain `fetch origin <branch>` does not update
+    // origin/<branch> in a shallow or single-branch clone.
+    final fetch = await runGit(
+      [
+        'fetch',
+        '--quiet',
+        '--refmap=',
+        'origin',
+        '+refs/heads/$branch:$onOrigin',
+      ],
+      workingDir: workingDir,
+      shell: false,
+    );
+    final localSha = await _sha(workingDir, 'refs/heads/$branch');
+    final remoteSha = await _sha(workingDir, onOrigin);
+    DeleteCheck unknown(String error) => (
+          onlyCopies: 0,
+          error: error,
+          localSha: localSha,
+          remoteSha: remoteSha,
+        );
+    if (fetchError != null) return unknown(fetchError);
+    if (fetch.exitCode != 0) return unknown(_failure(fetch));
+    if (localSha == null || remoteSha == null) {
+      return unknown('$branch cannot be read');
+    }
+
+    final count = await runGit(
+      [
+        'rev-list',
+        '--count',
+        localSha,
+        remoteSha,
+        '--not',
+        '--exclude=$branch',
+        '--branches',
+        // origin/HEAD is only another name for one of the branches of origin.
+        '--exclude=origin/$branch',
+        '--exclude=origin/HEAD',
+        // Where [_onlyBranch] may store a branch a second time.
+        '--exclude=eads/*',
+        '--remotes',
+        '--tags',
+      ],
+      workingDir: workingDir,
+      shell: false,
+    );
+    final onlyCopies = count.exitCode == 0
+        ? int.tryParse((count.stdout as String).trim())
+        : null;
+    if (onlyCopies == null) return unknown(_failure(count));
+    return (
+      onlyCopies: onlyCopies,
+      error: null,
+      localSha: localSha,
+      remoteSha: remoteSha,
+    );
+  }
+
+  /// Delete a local branch. Use [force] for `-D` (force delete unmerged). With
+  /// [expected], only while the branch is still on that commit.
   static Future<GitResult> deleteBranch(
     String workingDir,
     String name, {
     bool force = false,
+    String? expected,
   }) async {
+    if (expected != null &&
+        await _sha(workingDir, 'refs/heads/$name') != expected) {
+      return (success: false, output: '$name has changed since it was checked');
+    }
     final result = await runGit(
       ['branch', force ? '-D' : '-d', name],
       workingDir: workingDir,
+      shell: false,
     );
     if (result.exitCode == 0) {
       final prefix = force ? 'Force deleted' : 'Deleted';
       return (success: true, output: '$prefix branch $name');
     }
-    return (success: false, output: (result.stderr as String).trim());
+    return (success: false, output: _failure(result));
   }
 
-  /// Delete a remote branch (`git push origin --delete <name>`).
+  /// Delete a branch on origin, only while it is still on the commit [expected]
+  /// there: somebody may have pushed since.
   static Future<GitResult> deleteRemoteBranch(
     String workingDir,
-    String name,
-  ) async {
+    String name, {
+    required String? expected,
+  }) async {
+    if (expected == null) {
+      return (success: false, output: 'the commit of $name there is unknown');
+    }
+    // The full ref, because git refuses a plain name that is also a tag there.
+    final ref = 'refs/heads/$name';
     final result = await runGit(
-      ['push', 'origin', '--delete', name],
+      [
+        'push',
+        '--force-with-lease=$ref:$expected',
+        'origin',
+        ':$ref',
+      ],
       workingDir: workingDir,
+      shell: false,
     );
     if (result.exitCode == 0) {
       return (success: true, output: 'Deleted remote branch $name');
     }
-    return (success: false, output: (result.stderr as String).trim());
+    return (success: false, output: _failure(result));
   }
 
-  /// Check if a branch has an open (unmerged) PR on GitHub.
-  /// Returns true if there is at least one open PR with this branch as head.
-  static Future<bool> hasOpenPR(String workingDir, String branch) async {
+  /// Whether [branch] is the head of an open PR on GitHub, null when that cannot
+  /// be found out (gh missing, offline, not logged in, not a GitHub repo).
+  static Future<bool?> hasOpenPR(String workingDir, String branch) async {
     // Only pass GH_TOKEN as fallback when gh is not natively authenticated
     Map<String, String>? env;
     final token = await StorageService.getDefaultGitToken();
@@ -418,16 +838,27 @@ class GitBranchService {
       workingDirectory: workingDir,
       environment: env,
     );
-    if (result.exitCode != 0) return false;
-    final output = (result.stdout as String).trim();
+    if (result.exitCode != 0) return null;
     // gh returns "[]" when no PRs found
-    return output.isNotEmpty && output != '[]';
+    try {
+      final found = jsonDecode(result.stdout as String);
+      return found is List ? found.isNotEmpty : null;
+    } on FormatException {
+      return null;
+    }
   }
 
   /// Check if a delete failure is due to unmerged branch.
   static bool isNotFullyMergedError(String errorOutput) {
     return errorOutput.contains('not fully merged');
   }
+
+  /// Pushes [branch] to origin and makes it follow the branch there. The full
+  /// ref, because git refuses a plain name that is also a tag; both sides of it,
+  /// or `push.default=upstream` could send it to the branch it follows now. Run
+  /// it without a shell.
+  static List<String> publishArgs(String branch) =>
+      ['push', '-u', 'origin', 'refs/heads/$branch:refs/heads/$branch'];
 
   /// Publish a local branch to origin.
   ///
@@ -443,7 +874,7 @@ class GitBranchService {
     String workingDir,
     String branch,
   ) async {
-    // `symbolic-ref --short HEAD` — deliberately none of the obvious
+    // `symbolic-ref HEAD` ([headBranch]) — deliberately none of the obvious
     // alternatives, and deliberately NO fail-open into the commit.
     //
     // Measured rc, git 2.53: normal branch rc=0 + name · **unborn HEAD rc=0 +
@@ -456,24 +887,11 @@ class GitBranchService {
     // or there is no repo", and in neither case may we commit: we just push the
     // ref, which is what `SimpleGitPushDialog` and `GitActionDialog` do anyway.
     //
-    // Version floor, checked against git's own source rather than assumed — the
-    // thing to check is the FLAG, not the command: `symbolic-ref` exists in
-    // v1.5.0 but takes no `--short` there, and `--short` is present in
-    // v1.7.10 (2012, `OPT_BOOL(0, "short", …)`). Debian 10, the oldest distro
-    // that motivated this comment, ships 2.20 — so no cliff.
-    //
     // Cost, accepted: outside a repo the caller now sees 'Push failed: fatal:
     // not a git repository' instead of 'Commit failed: …' — one notch less
     // specific, in exchange for no code path that writes a commit because a
     // *read* failed.
-    final head = await runGit(
-      ['symbolic-ref', '--short', 'HEAD'],
-      workingDir: workingDir,
-    );
-    final isCurrent =
-        head.exitCode == 0 && (head.stdout as String).trim() == branch;
-
-    if (isCurrent) {
+    if (await headBranch(workingDir) == branch) {
       // `commit --allow-empty` takes whatever is in the index and whatever
       // in-progress operation the repo is in the middle of, so "empty" holds for
       // neither. Two separate probes, because these are two separate states and
@@ -489,10 +907,19 @@ class GitBranchService {
       // the combined form would silently never fire and this guard would pass
       // everything (measured).
       //
-      // Rebase is absent from this list and that is deliberate, not an omission:
-      // a rebase stops with HEAD detached, so `symbolic-ref` above already
-      // returns 128 and we never reach the commit. Verified for
-      // rebase-with-conflict (`.git/rebase-merge` present, symbolic-ref rc=128).
+      // A stopped rebase does not get here, it detaches HEAD. A stopped `git am`
+      // leaves HEAD on the branch and has no ref of its own; `am --abort` would
+      // drop the publish commit again.
+      GitResult refuse(String reason) =>
+          (success: false, output: 'Refusing to publish: $reason');
+      GitResult refuseUnfinished(String what) => refuse(
+          'this repo is in the middle of $what, and publishing would commit it '
+          'as "publish new branch: $branch". Finish it (git commit) or abort it '
+          'first.');
+      if (await GitPullRebaseService.isRebaseInProgress(workingDir)) {
+        return refuse('this repo is in the middle of a git am or a rebase. '
+            'Finish it or abort it first.');
+      }
       const inProgressRefs = {
         'MERGE_HEAD': 'a merge',
         'CHERRY_PICK_HEAD': 'a cherry-pick',
@@ -503,38 +930,30 @@ class GitBranchService {
           ['rev-parse', '-q', '--verify', entry.key],
           workingDir: workingDir,
         );
-        if (probe.exitCode == 0) {
-          final what = entry.value;
-          return (
-            success: false,
-            output:
-                'Refusing to publish: this repo is in the middle of $what, and '
-                'publishing would commit it as "publish new branch: $branch". '
-                'Finish it (git commit) or abort it first.',
-          );
+        if (probe.exitCode == 0) return refuseUnfinished(entry.value);
+        // 1 = there is no such ref; anything else means we do not know.
+        if (probe.exitCode != 1) {
+          return refuse((probe.stderr as String).trim());
         }
       }
 
-      // rc 1 is git's "found differences"; any other non-zero is git itself
-      // failing, and that keeps surfacing through the commit below with git's
-      // own message instead of a misleading "you have staged changes".
       final staged = await runGit(
         ['diff', '--cached', '--quiet'],
         workingDir: workingDir,
       );
+      // 1 = differences found; any other non-zero is git itself failing.
       if (staged.exitCode == 1) {
-        return (
-          success: false,
-          output:
-              'Refusing to publish: there are staged changes that would be '
-              'committed as "publish new branch: $branch". Commit or unstage '
-              'them first.',
-        );
+        return refuse('there are staged changes that would be committed as '
+            '"publish new branch: $branch". Commit or unstage them first.');
+      }
+      if (staged.exitCode != 0) {
+        return refuse((staged.stderr as String).trim());
       }
 
       final commit = await runGit(
         ['commit', '--allow-empty', '-m', 'publish new branch: $branch'],
         workingDir: workingDir,
+        shell: false,
       );
       if (commit.exitCode != 0) {
         return (
@@ -545,10 +964,12 @@ class GitBranchService {
     }
 
     final result = await runGit(
-      ['push', '-u', 'origin', branch],
+      publishArgs(branch),
       workingDir: workingDir,
+      shell: false,
     );
     if (result.exitCode == 0) {
+      await rememberPublished(workingDir, branch);
       return (success: true, output: 'Published $branch to origin');
     }
     return (
@@ -557,73 +978,99 @@ class GitBranchService {
     );
   }
 
-  /// Fetch --prune and find local branches whose upstream is gone.
-  /// Returns the list of stale branch names (excludes [currentBranch]).
-  static Future<StaleBranchesResult> cleanStaleBranches(
-    String workingDir, {
-    String? currentBranch,
-  }) async {
-    // Fetch + prune remote refs
-    await fetchAllBranches(workingDir);
+  /// Fetch --prune and find local branches whose upstream is gone, except the one
+  /// that is checked out.
+  static Future<StaleBranchesResult> findStaleBranches(
+    String workingDir,
+  ) async {
+    final fetchError = await fetchAllBranches(workingDir);
+    if (fetchError != null) return (branches: <StaleBranch>[], error: fetchError);
 
-    // Find local branches whose upstream is gone
-    final result = await runGit(['branch', '-vv'], workingDir: workingDir);
-
-    final gone = <String>[];
-    for (final line in (result.stdout as String).split('\n')) {
-      if (line.contains(': gone]')) {
-        final branch = line
-            .trim()
-            .split(RegExp(r'\s+'))
-            .first
-            .replaceFirst('*', '')
-            .trim();
-        if (branch.isNotEmpty && branch != currentBranch) {
-          gone.add(branch);
-        }
-      }
+    final result = await runGit(
+      [
+        'for-each-ref',
+        '--format=%(HEAD) %(objectname) %(upstream:track) %(refname)',
+        'refs/heads',
+      ],
+      workingDir: workingDir,
+      shell: false,
+    );
+    if (result.exitCode != 0) {
+      return (branches: <StaleBranch>[], error: _failure(result));
     }
 
-    if (gone.isEmpty) {
-      return (
-        staleBranches: <String>[],
-        output: 'All local branches are up to date with remote',
+    final gone = RegExp(r'^  ?([0-9a-f]+) \[gone\] refs/heads/(.+)$');
+    final branches = <StaleBranch>[];
+    for (final line in LineSplitter.split(result.stdout as String)) {
+      final match = gone.firstMatch(line);
+      if (match == null) continue;
+      final sha = match[1]!;
+      final count = await runGit(
+        ['rev-list', '--count', sha, '--not', '--remotes'],
+        workingDir: workingDir,
       );
+      branches.add((
+        name: match[2]!,
+        sha: sha,
+        unpushed: count.exitCode == 0
+            ? int.tryParse((count.stdout as String).trim())
+            : null,
+      ));
     }
-    return (staleBranches: gone, output: '');
+    return (branches: branches, error: null);
   }
 
-  /// Delete multiple branches (force). Returns deleted and failed lists.
+  /// Delete stale branches (force), each only while it is still on the commit that
+  /// was shown. [failed] holds the name and the reason.
   static Future<({List<String> deleted, List<String> failed})> deleteBranches(
     String workingDir,
-    List<String> branches,
+    List<StaleBranch> branches,
   ) async {
     final deleted = <String>[];
     final failed = <String>[];
     for (final branch in branches) {
-      final del = await runGit(
-        ['branch', '-D', branch],
-        workingDir: workingDir,
+      final result = await deleteBranch(
+        workingDir,
+        branch.name,
+        force: true,
+        expected: branch.sha,
       );
-      if (del.exitCode == 0) {
-        deleted.add(branch);
+      if (result.success) {
+        deleted.add(branch.name);
       } else {
-        failed.add(branch);
+        failed.add('${branch.name} (${result.output})');
       }
     }
     return (deleted: deleted, failed: failed);
   }
 
-  /// Merge a branch into the current branch, then push.
+  /// Merge the local branch [source] into HEAD, which is on [target].
+  ///
+  /// The full ref, because git prefers a tag of the same name. Its default
+  /// message would then name the ref, so write the usual one.
+  static Future<ProcessResult> _merge(
+    String workingDir,
+    String source,
+    String target,
+  ) {
+    final into =
+        target == 'main' || target == 'master' ? '' : ' into $target';
+    return runGit(
+      ['merge', '-m', "Merge branch '$source'$into", 'refs/heads/$source'],
+      workingDir: workingDir,
+      shell: false,
+    );
+  }
+
+  /// Merge a branch into the current branch, then push. Throws a [HeadProblem]
+  /// when HEAD is not on [currentBranch] or something is unfinished.
   static Future<MergeResult> mergeIntoCurrent(
     String workingDir,
     String sourceBranch,
     String currentBranch,
   ) async {
-    final result = await runGit(
-      ['merge', sourceBranch],
-      workingDir: workingDir,
-    );
+    await requireHead(workingDir, currentBranch, idle: true);
+    final result = await _merge(workingDir, sourceBranch, currentBranch);
     if (result.exitCode != 0) {
       final stderr = (result.stderr as String).trim();
       final stdout = (result.stdout as String).trim();
@@ -652,17 +1099,17 @@ class GitBranchService {
   }
 
   /// Merge current branch into a target branch:
-  /// checkout target → merge current → push → checkout back.
+  /// checkout target → merge current → push → checkout back. Throws a
+  /// [HeadProblem] like [mergeIntoCurrent].
   static Future<MergeResult> mergeIntoTarget(
     String workingDir,
     String currentBranch,
     String targetBranch,
   ) async {
+    await requireHead(workingDir, currentBranch, idle: true);
+
     // Checkout target
-    var result = await runGit(
-      ['checkout', targetBranch],
-      workingDir: workingDir,
-    );
+    var result = await _checkout(workingDir, targetBranch);
     if (result.exitCode != 0) {
       return (
         success: false,
@@ -673,37 +1120,44 @@ class GitBranchService {
     }
 
     // Merge current into target
-    result = await runGit(['merge', currentBranch], workingDir: workingDir);
+    result = await _merge(workingDir, currentBranch, targetBranch);
+    final String output;
+    var pushed = false;
     if (result.exitCode != 0) {
-      // Merge failed — stay on target so user can resolve
       final stderr = (result.stderr as String).trim();
       final stdout = (result.stdout as String).trim();
-      return (
-        success: false,
-        output: 'Merge failed: ${stderr.isNotEmpty ? stderr : stdout}',
-        currentBranch: targetBranch, // now on target branch
-      );
+      final reason = stderr.isNotEmpty ? stderr : stdout;
+      // A conflict: stay on target so the user can resolve it. Otherwise git did
+      // not start the merge (staged files) and there is nothing to stay for.
+      if (await GitPullRebaseService.isBusy(workingDir)) {
+        return (
+          success: false,
+          output: 'Merge failed, now on $targetBranch: $reason',
+          currentBranch: targetBranch,
+        );
+      }
+      output = 'Merge failed: $reason';
+    } else {
+      // Push target
+      final push = await runGit(['push'], workingDir: workingDir);
+      pushed = push.exitCode == 0;
+      final merged = 'Merged $currentBranch into $targetBranch';
+      output = pushed
+          ? '$merged and pushed'
+          : '$merged (push failed: ${(push.stderr as String).trim()})';
     }
-
-    // Push target
-    final push = await runGit(['push'], workingDir: workingDir);
 
     // Checkout back to original branch
-    await runGit(['checkout', currentBranch], workingDir: workingDir);
-
-    if (push.exitCode == 0) {
+    final back = await _checkout(workingDir, currentBranch);
+    if (back.exitCode != 0) {
       return (
-        success: true,
-        output: 'Merged $currentBranch into $targetBranch and pushed',
-        currentBranch: currentBranch,
+        success: false,
+        output: '$output\nStill on $targetBranch, checkout $currentBranch '
+            'failed: ${(back.stderr as String).trim()}',
+        currentBranch: targetBranch,
       );
     }
-    return (
-      success: false,
-      output:
-          'Merged $currentBranch into $targetBranch (push failed: ${(push.stderr as String).trim()})',
-      currentBranch: currentBranch,
-    );
+    return (success: pushed, output: output, currentBranch: currentBranch);
   }
 
   /// Get the HTTPS URL for the remote origin of a git repository.
@@ -723,6 +1177,7 @@ class GitBranchService {
         (m) => 'https://${m[1]}/${m[2]}',
       );
     }
+    url = withoutUserInfo(url);
     // Remove trailing .git
     if (url.endsWith('.git')) {
       url = url.substring(0, url.length - 4);
@@ -730,13 +1185,18 @@ class GitBranchService {
     return url;
   }
 
-  /// Open a URL in the default browser (cross-platform).
+  /// Open a URL in the default browser (cross-platform). Throws when that
+  /// failed.
   static Future<void> openInBrowser(String url) async {
     final cmd = Platform.isMacOS
         ? 'open'
         : Platform.isWindows
         ? 'start'
         : 'xdg-open';
-    await Process.run(cmd, [url], runInShell: true);
+    final result = await Process.run(cmd, [url], runInShell: true);
+    if (result.exitCode != 0) {
+      throw ProcessException(
+          cmd, [url], result.stderr.toString().trim(), result.exitCode);
+    }
   }
 }

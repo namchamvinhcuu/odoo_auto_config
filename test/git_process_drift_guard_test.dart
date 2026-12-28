@@ -771,6 +771,99 @@ void main() {
     });
   });
 
+  // Whitelist tha cả git_process.dart, nên các lần gọi trong đó được liệt kê ở đây.
+  // Không shell chỉ dành cho lệnh nhận tên file, tên nhánh hay lời nhắn commit: trên Windows
+  // `cmd.exe` đọc `R&D.txt` thành hai lệnh. Test chạy thật không thấy được điều đó trên macOS.
+  test('git_process.dart: đúng 5 lần chạy git; chỉ runGitOnFile và runGitWithInput '
+      'không bao giờ có shell, runGit và startGit thì mặc định là có', () {
+    final source = stripLineComments(
+        File('lib/services/git_process.dart').readAsStringSync());
+    String inShell(String signature) {
+      final start = source.indexOf(signature);
+      expect(start, isNot(-1), reason: signature);
+      final bodyStart = parenEndAt(source, source.indexOf('(', start))!;
+      final args = findProcessInvocations(braceBlockAt(source, bodyStart)!)
+          .single;
+      return '${args[0]} | ${args[1]} | ${namedArg(args, 'runInShell')}';
+    }
+
+    expect(findProcessInvocations(source), hasLength(5));
+    const chosen = 'executable ?? await GitService.gitPath | args';
+    expect({
+      for (final signature in [
+        'Future<ProcessResult> runGitOnFile(',
+        'Future<int> runGitWithInput(',
+        'Future<ProcessResult> runGit(',
+        'Future<Process> startGit(',
+        'Future<Process> startGitInCurrentDir(',
+      ])
+        signature: inShell(signature),
+    }, {
+      'Future<ProcessResult> runGitOnFile(':
+          "await GitService.gitPath | [...command, '--', file] | false",
+      'Future<int> runGitWithInput(': 'await GitService.gitPath | args | false',
+      'Future<ProcessResult> runGit(': '$chosen | shell',
+      'Future<Process> startGit(': '$chosen | shell',
+      'Future<Process> startGitInCurrentDir(': '$chosen | true',
+    });
+    expect(RegExp(r'bool\??\s+shell\b[^,]*').allMatches(source).map((m) => m[0]),
+        ['bool shell = true', 'bool shell = true']);
+  });
+
+  // Mọi lệnh có phần không phải chữ cố định phải không có shell, trừ các dòng dưới đây.
+  test('runGit/startGit: tên nhánh không bao giờ đi qua shell', () {
+    final viaShell = <String>[];
+    var withoutShell = 0;
+    for (final file in Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'))) {
+      final path = file.path.replaceAll(r'\', '/');
+      if (path == 'lib/services/git_process.dart') continue;
+      final source = stripLineComments(file.readAsStringSync());
+      for (final match
+          in RegExp(r'\b(?:runGit|startGit)\(').allMatches(source)) {
+        final end = parenEndAt(source, match.end - 1)!;
+        final args = splitTopLevelArgs(source.substring(match.end, end - 1));
+        final command = args[0].replaceAll(RegExp(r'\s+'), ' ');
+        final fixed =
+            !command.replaceAll(RegExp(r"'[^'$]*'"), '').contains(RegExp(r'[\w$]'));
+        if (fixed) continue;
+        if (namedArg(args, 'shell') == 'false') {
+          withoutShell++;
+        } else {
+          viaShell.add('$path | $command');
+        }
+      }
+    }
+    expect(withoutShell, greaterThan(10), reason: 'bộ quét còn thấy các lệnh');
+    expect(viaShell, unorderedEquals([
+      // Không có tên nhánh.
+      'lib/screens/odoo_workspace/publish_modules_dialog.dart | cmd.args',
+      "lib/screens/odoo_workspace/publish_modules_dialog.dart | ['remote', 'set-url', 'origin', remoteUrl]",
+      "lib/services/git_branch_service.dart | ['config', '--get-all', _fetchKey]",
+      "lib/services/git_branch_service.dart | ['rev-parse', '-q', '--verify', entry.key]",
+      "lib/services/git_pull_rebase_service.dart | ['rev-parse', '--git-path', name]",
+      'lib/services/git_status_parser.dart | args',
+      "lib/services/git_branch_service.dart | ['rev-list', '--count', sha, '--not', '--remotes']",
+    ]));
+  });
+
+  test('gọi git không shell ở nơi khác vẫn bị bắt, dù giống runGitOnFile', () {
+    const source = '''
+      await Process.run(
+        await GitService.gitPath,
+        [...command, '--', file],
+        workingDirectory: root,
+        runInShell: false,
+        environment: {...kGitEnvironment, ...kLiteralPathspecs},
+      );
+    ''';
+    const path = 'lib/services/git_discard_service.dart';
+    final site = findRawGitCalls(path, source).single;
+    expect(isWhitelisted(site, source), isFalse);
+  });
+
   test('whitelist vẫn khớp đúng 2 ngoại lệ đã ghi (không rộng hơn)', () async {
     // Arrange — nếu ai đó thêm call-site git thô KHÁC vào git_service.dart,
     // whitelist theo args '--version' sẽ không che nó.

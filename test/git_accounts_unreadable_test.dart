@@ -39,8 +39,6 @@ class _CountedReads extends ObservedFile {
   }
 }
 
-class _Abort implements Exception {}
-
 void main() {
   Map<String, dynamic> account(String name) => {
         'name': name,
@@ -76,6 +74,51 @@ void main() {
     addTearDown(StorageService.resetUnreadableConfig);
   });
 
+  // Regression test cho bug: ép kiểu ném lỗi, nên tạo PR và publish bị hỏng.
+  group('the default token', () {
+    for (final (name, accounts, defaultName, expected)
+        in <(String, Object, String?, String?)>[
+      ('an object', {'first': account('first')}, null, null),
+      ('a string', 'first', null, null),
+      ('a list without any account', ['first', 1], null, null),
+      (
+        'a mixed list, no default set',
+        ['x', account('first'), account('second')],
+        null,
+        'token-first',
+      ),
+      (
+        'a mixed list, with a default',
+        [account('first'), null, account('second')],
+        'second',
+        'token-second',
+      ),
+      (
+        'a list whose default account has a number as its name',
+        [
+          account('first'),
+          {...account('second'), 'name': 123},
+        ],
+        '123',
+        'token-second',
+      ),
+    ]) {
+      test('with gitAccounts as $name', () async {
+        await config.writeAsString(jsonEncode({
+          'settings': {
+            'gitAccounts': accounts,
+            'defaultGitAccount': defaultName,
+          },
+        }));
+
+        expect(
+            await IOOverrides.runWithIOOverrides(
+                StorageService.getDefaultGitToken, io),
+            expected);
+      });
+    }
+  });
+
   group('provider', () {
     late ProviderContainer container;
 
@@ -86,15 +129,6 @@ void main() {
         IOOverrides.runWithIOOverrides(body, io);
 
     Future<void> reload() => isolated(notifier().reloadGitAccounts);
-
-    /// Các hàm sửa tài khoản không trả về Future. Lần lưu này xếp hàng sau lần
-    /// lưu của [action] rồi tự hủy, nên không ghi gì.
-    Future<void> runAndSettle(void Function() action) => isolated(() async {
-          action();
-          await expectLater(
-              StorageService.updateSettings((_) => throw _Abort()),
-              throwsA(isA<_Abort>()));
-        });
 
     setUp(() {
       container = ProviderContainer(
@@ -111,12 +145,13 @@ void main() {
           expect(state().gitLoaded, isTrue);
           expect(state().gitAccounts, isEmpty);
 
-          await runAndSettle(() {
-            notifier().addGitAccount(account('new'));
+          for (final change in [
+            () => notifier().addGitAccount(account('new')),
+            () => notifier().editGitAccount(account('first'), account('new')),
+          ]) {
+            expect(await isolated(change), GitAccountResult.unreadable);
             expect(state().gitAccounts, isEmpty);
-            notifier().editGitAccount(0, account('new'));
-            expect(state().gitAccounts, isEmpty);
-          });
+          }
           expect(await config.readAsString(), content(bad));
 
           await config.writeAsString(content(saved));
@@ -125,16 +160,21 @@ void main() {
           expect(state().gitAccounts, saved);
           expect(state().defaultGitAccount, 'second');
 
-          await runAndSettle(() => notifier().addGitAccount(account('new')));
+          expect(
+              await isolated(() => notifier().addGitAccount(account('new'))),
+              GitAccountResult.saved);
           expect(jsonDecode(await config.readAsString()),
               jsonDecode(content([...saved, account('new')])));
           expect(state().gitUnreadable, isFalse);
         });
 
-        for (final (action, run) in <(String, void Function())>[
+        for (final (action, run) in <(String, Future<GitAccountResult> Function())>[
           ('add', () => notifier().addGitAccount(account('new'))),
-          ('edit', () => notifier().editGitAccount(0, account('new'))),
-          ('delete', () => notifier().deleteGitAccount(0)),
+          (
+            'edit',
+            () => notifier().editGitAccount(account('first'), account('new')),
+          ),
+          ('delete', () => notifier().deleteGitAccount(account('first'))),
           ('set default', () => notifier().setDefaultGitAccount('first')),
         ]) {
           test('written after the load is not overwritten by: $action',
@@ -144,12 +184,10 @@ void main() {
             expect(state().gitAccounts, saved);
 
             await config.writeAsString(content(bad));
-            await runAndSettle(run);
-            // Trạng thái được đọc lại sau khi lần lưu bị từ chối.
-            for (var i = 0; i < 200 && !state().gitUnreadable; i++) {
-              await Future<void>.delayed(const Duration(milliseconds: 5));
-            }
 
+            expect(await isolated(run), GitAccountResult.unreadable);
+
+            // Trạng thái được đọc lại sau khi lần lưu bị từ chối.
             expect(state().gitUnreadable, isTrue);
             expect(state().gitAccounts, isEmpty);
             expect(state().defaultGitAccount, isNull);
@@ -166,7 +204,7 @@ void main() {
       await reload();
       expect(state().gitUnreadable, isFalse);
 
-      await runAndSettle(() => notifier().addGitAccount(account('new')));
+      await isolated(() => notifier().addGitAccount(account('new')));
 
       expect(jsonDecode(await config.readAsString()), {
         'settings': {

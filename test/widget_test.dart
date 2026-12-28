@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/main.dart';
 import 'package:odoo_auto_config/providers/docker_status_provider.dart';
 import 'package:odoo_auto_config/providers/update_provider.dart';
+
+import 'support/home_io.dart';
 
 /// No-op override: build() KHÔNG fire IO (Process.run docker / Future.delayed
 /// retry loop) → tránh "Timer still pending" trong test env, giữ nguyên state
@@ -20,6 +24,14 @@ class _FakeUpdateNotifier extends UpdateNotifier {
 }
 
 void main() {
+  // App đọc config lúc mở, và chạy git trong các project có trong đó.
+  setUp(() async {
+    final temp = await Directory.systemTemp.createTemp('oac_widget_');
+    addTearDown(() => temp.delete(recursive: true));
+    IOOverrides.global = HomeIO(temp.path)..checkRedirected();
+    addTearDown(() => IOOverrides.global = null);
+  });
+
   testWidgets('App builds MaterialApp without crashing', (
     WidgetTester tester,
   ) async {

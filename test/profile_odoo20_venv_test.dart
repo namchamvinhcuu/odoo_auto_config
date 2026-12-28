@@ -175,6 +175,75 @@ void main() {
     expect(find.text('Odoo 25'), findsOneWidget);
   });
 
+  // Regression test for A17: the project then got a launch.json without a Python.
+  group('ProfileDialog without a venv', () {
+    const incomplete = Profile(
+        id: 'p1', name: 'no venv', venvPath: '', odooBinPath: '/src/odoo-bin');
+
+    /// Opens the dialog, and returns what it was closed with.
+    Future<List<Profile?>> open(WidgetTester tester, Profile? profile,
+        [List<VenvInfo> venvs = const []]) async {
+      bigScreen(tester);
+      final results = <Profile?>[];
+      await tester.pumpWidget(_app(Builder(
+        builder: (context) => TextButton(
+          onPressed: () async => results.add(await AppDialog.show<Profile>(
+            context: context,
+            builder: (_) => ProfileDialog(profile: profile, venvs: venvs),
+          )),
+          child: const Text('open'),
+        ),
+      )));
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      return results;
+    }
+
+    bool enabled(WidgetTester tester, String button) =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, button))
+            .enabled;
+
+    testWidgets('an Odoo profile cannot be saved', (tester) async {
+      await open(tester, incomplete);
+      expect(enabled(tester, 'Save'), isFalse);
+    });
+
+    testWidgets('an Odoo profile can be saved once there is a venv',
+        (tester) async {
+      final results = await open(tester, incomplete, const [_venvNew]);
+      expect(enabled(tester, 'Save'), isTrue);
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(results.single!.venvPath, _venvNew.path);
+    });
+
+    testWidgets('an Odoo profile without odoo-bin cannot be saved',
+        (tester) async {
+      await open(
+          tester,
+          const Profile(id: 'p1', name: 'x', venvPath: '', odooBinPath: ''),
+          const [_venvNew]);
+      expect(enabled(tester, 'Save'), isFalse);
+    });
+
+    testWidgets('a general profile can be created', (tester) async {
+      final results = await open(tester, null);
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Profile Name'), 'tools');
+      await tester.pump();
+      expect(enabled(tester, 'Create'), isFalse);
+
+      await tester.tap(find.text('General'));
+      await tester.pumpAndSettle();
+      expect(enabled(tester, 'Create'), isTrue);
+      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+      await tester.pumpAndSettle();
+
+      expect((results.single!.name, results.single!.category),
+          ('tools', ProfileCategory.general));
+    });
+  });
+
   group('ProfileScreen -> New Profile', () {
     testWidgets(
         'passes ALL venvs from venvProvider, incl. one missing from '

@@ -1,32 +1,26 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
+import 'package:odoo_auto_config/l10n/app_localizations.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
-import 'package:odoo_auto_config/services/platform_service.dart';
+import 'package:odoo_auto_config/services/odoo_conf_service.dart';
+import 'package:odoo_auto_config/services/odoo_database_check.dart';
+import 'package:odoo_auto_config/services/odoo_launch_config_service.dart';
 import 'package:odoo_auto_config/services/postgres_service.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
+import 'project_database.dart';
 
 class CreateDbDialog extends StatefulWidget {
   final String defaultName;
-  final String? pythonPath;
-  final String? odooBinPath;
-  final String? confPath;
-  final String dbUser;
-
-  /// `db_port` from odoo.conf — selects the matching Postgres container.
-  final int? dbPort;
-  final String projectPath;
+  final OdooLaunchConfig launch;
+  final OdooDbServer server;
   final void Function(String dbName) onCreated;
 
   const CreateDbDialog({
     super.key,
     required this.defaultName,
-    this.pythonPath,
-    this.odooBinPath,
-    this.confPath,
-    required this.dbUser,
-    this.dbPort,
-    required this.projectPath,
+    required this.launch,
+    required this.server,
     required this.onCreated,
   });
 
@@ -56,6 +50,7 @@ class _CreateDbDialogState extends State<CreateDbDialog> {
   Future<void> _create() async {
     final dbName = _nameController.text.trim();
     if (dbName.isEmpty) return;
+    final l10n = context.l10n;
 
     setState(() {
       _creating = true;
@@ -63,134 +58,88 @@ class _CreateDbDialogState extends State<CreateDbDialog> {
     });
     context.setDialogRunning(true);
 
-    void log(String line) {
-      if (mounted) setState(() => _logLines.add(line));
-    }
-
     try {
-      // Step 1: Create PostgreSQL database via Docker
-      log('[+] Creating PostgreSQL database "$dbName"...');
-      final servers = await PostgresService.detectServers();
-      final dockerServer = PostgresService.pickRunningDockerServer(servers,
-          preferPort: widget.dbPort);
-
-      if (dockerServer == null) {
-        if (!mounted) return;
-        log('[ERROR] ${context.l10n.noPostgresContainer}');
-        setState(() => _creating = false);
-        context.setDialogRunning(false);
-        return;
-      }
-
-      final container = dockerServer.containerName!;
-      final docker = await PlatformService.dockerPath;
-
-      final createResult = await Process.run(
-        docker,
-        ['exec', container, 'createdb', '-U', widget.dbUser, '--maintenance-db=postgres', dbName],
-        runInShell: true,
-      );
-
-      if (createResult.exitCode != 0) {
-        final err = createResult.stderr.toString().trim();
-        if (!err.contains('already exists')) {
-          log('[ERROR] $err');
-          if (mounted) {
-            setState(() => _creating = false);
-            context.setDialogRunning(false);
-          }
-          return;
-        }
-        log('[WARN] Database "$dbName" already exists, initializing...');
-      } else {
-        log('[+] Database "$dbName" created');
-      }
-
-      // Step 2: Initialize Odoo
-      if (widget.pythonPath == null || widget.odooBinPath == null || widget.confPath == null) {
-        log('[+] Database created. Start Odoo to initialize modules.');
-        if (widget.pythonPath == null) log('[WARN] Python not found');
-        if (widget.odooBinPath == null) log('[WARN] odoo-bin not found');
-        if (widget.confPath == null) log('[WARN] odoo.conf not found');
-        widget.onCreated(dbName);
-        if (mounted) {
-          setState(() => _creating = false);
-          context.setDialogRunning(false);
-        }
-        return;
-      }
-
-      log('');
-      log('[+] Initializing Odoo database (this may take a few minutes)...');
-
-      final args = [
-        widget.odooBinPath!,
-        '-c', widget.confPath!,
-        '-d', dbName,
-        '-i', 'base',
-        '--stop-after-init',
-        '--load-language=$_language',
-        if (!_demoData) '--without-demo=all',
-      ];
-
-      final process = await Process.start(
-        widget.pythonPath!,
-        args,
-        runInShell: true,
-        workingDirectory: widget.projectPath,
-      );
-
-      process.stdout.transform(const SystemEncoding().decoder).listen((data) {
-        for (final line in data.split('\n')) {
-          if (line.trim().isNotEmpty) log(line.trim());
-        }
-      });
-      process.stderr.transform(const SystemEncoding().decoder).listen((data) {
-        for (final line in data.split('\n')) {
-          if (line.trim().isNotEmpty) log(line.trim());
-        }
-      });
-
-      final exitCode = await process.exitCode;
-
-      if (mounted) {
-        if (exitCode == 0) {
-          // Update odoo.conf
-          if (widget.confPath != null) {
-            try {
-              final file = File(widget.confPath!);
-              var content = await file.readAsString();
-              final dbFilterRegex = RegExp(r'^dbfilter\s*=.*$', multiLine: true);
-              if (dbFilterRegex.hasMatch(content)) {
-                content = content.replaceFirst(dbFilterRegex, 'dbfilter = ^$dbName.*\$');
-              }
-              final dbNameRegex = RegExp(r'^db_name\s*=.*$', multiLine: true);
-              if (dbNameRegex.hasMatch(content)) {
-                content = content.replaceFirst(dbNameRegex, 'db_name = $dbName');
-              }
-              await file.writeAsString(content);
-              log('[+] Updated odoo.conf');
-            } catch (_) {}
-          }
-          log('');
-          if (mounted) log('[+] ${context.l10n.dbCreated(dbName)}');
-          widget.onCreated(dbName);
-        } else {
-          log('');
-          log('[ERROR] Odoo init failed with exit code $exitCode');
-        }
-        if (mounted) {
-          setState(() => _creating = false);
-          context.setDialogRunning(false);
-        }
-      }
+      await _createAndInitialize(dbName, l10n);
     } catch (e) {
-      log('[ERROR] $e');
+      final problem = databaseProblem(l10n, e);
+      debugPrint('[CreateDbDialog] creating $dbName failed: $problem');
+      _log('[ERROR] $problem');
+    } finally {
       if (mounted) {
         setState(() => _creating = false);
         context.setDialogRunning(false);
       }
     }
+  }
+
+  void _log(String line) {
+    if (mounted) setState(() => _logLines.add(line));
+  }
+
+  Future<void> _createAndInitialize(
+      String dbName, AppLocalizations l10n) async {
+    // Step 1: Create PostgreSQL database via Docker
+    _log('[+] Creating PostgreSQL database "$dbName"...');
+    final container = await PostgresService.containerFor(widget.server);
+    final created = await PostgresService.createDatabase(
+        container, widget.server.user, dbName);
+    _log(created
+        ? '[+] Database "$dbName" created'
+        : '[WARN] Database "$dbName" already exists and is empty, initializing...');
+
+    // Step 2: Initialize Odoo
+    final launch = widget.launch;
+    if (!launch.isRunnable || launch.confPath == null) {
+      _log('[+] Database created. Start Odoo to initialize modules.');
+      if (launch.python == null) _log('[WARN] Python not found');
+      if (launch.odooBin == null) _log('[WARN] odoo-bin not found');
+      if (launch.confPath == null) _log('[WARN] odoo.conf not found');
+      if (mounted) widget.onCreated(dbName);
+      return;
+    }
+
+    await OdooDatabaseCheck.requireEmpty(launch, widget.server, dbName);
+
+    _log('');
+    _log('[+] Initializing Odoo database (this may take a few minutes)...');
+
+    final args = [
+      launch.odooBin!,
+      '-c', launch.confPath!,
+      ...widget.server.args,
+      '-d', dbName,
+      '-i', 'base',
+      '--stop-after-init',
+      '--load-language=$_language',
+      if (!_demoData) '--without-demo=all',
+    ];
+
+    final process = await Process.start(
+      launch.python!,
+      args,
+      runInShell: true,
+      workingDirectory: launch.workingDirectory,
+    );
+
+    void logLines(String data) {
+      for (final line in data.split('\n')) {
+        if (line.trim().isNotEmpty) _log(line.trim());
+      }
+    }
+
+    process.stdout.transform(const SystemEncoding().decoder).listen(logLines);
+    process.stderr.transform(const SystemEncoding().decoder).listen(logLines);
+
+    final exitCode = await process.exitCode;
+    _log('');
+    if (exitCode != 0) {
+      _log('[ERROR] Odoo init failed with exit code $exitCode');
+      return;
+    }
+    final problem = await linkDatabase(l10n, launch.workingDirectory, dbName);
+    _log(problem == null ? '[+] Updated odoo.conf' : '[WARN] $problem');
+    _log('[+] ${l10n.dbCreated(dbName)}');
+    if (mounted) widget.onCreated(dbName);
   }
 
   @override

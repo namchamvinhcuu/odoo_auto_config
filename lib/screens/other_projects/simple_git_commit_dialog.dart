@@ -1,12 +1,15 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
+import 'package:odoo_auto_config/services/git_commit_service.dart';
 import 'package:odoo_auto_config/services/git_discard_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
+import 'package:odoo_auto_config/services/git_status_parser.dart';
+import 'package:odoo_auto_config/widgets/commit_log.dart';
 import 'package:odoo_auto_config/widgets/discard_confirm_dialog.dart';
+import 'package:odoo_auto_config/widgets/git_error_text.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 import 'create_pr_dialog.dart';
 
@@ -34,8 +37,11 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
   bool _pushAfterCommit = true;
   String _currentBranch = '';
 
-  /// Each entry: {'status': 'M', 'file': 'path/to/file', 'selected': true}
+  /// Each entry: {'change': GitFileChange, 'selected': true}
   List<Map<String, dynamic>> _changedFiles = [];
+
+  /// The folder the paths in [_changedFiles] are relative to.
+  late String _root = widget.projectPath;
 
   bool get _isMainBranch =>
       _currentBranch == 'main' || _currentBranch == 'master';
@@ -80,37 +86,17 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
         _currentBranch = (branchResult.stdout as String).trim();
       }
 
-      final result = await runGit(
-        ['status', '--porcelain'],
-        workingDir: widget.projectPath,
-      );
+      final status = await GitStatusParser.load(widget.projectPath);
       if (!mounted) return;
-      final output = (result.stdout as String).trimRight();
-      if (output.isEmpty) {
-        // Kiểm tra xem git có lỗi không
-        final stderr = (result.stderr as String).trim();
-        if (stderr.isNotEmpty) {
-          _addLine('\x1B[0;31m[-] $stderr\x1B[0m');
-        }
-        setState(() {
-          _changedFiles = [];
-          _loading = false;
-        });
-        return;
-      }
-      final files = <Map<String, dynamic>>[];
-      for (final line in output.split('\n')) {
-        if (line.length < 4) continue;
-        // git status --porcelain format: XY filename (XY = 2 chars, then space, then filename)
-        final status = line.substring(0, 2).trim();
-        var file = line.substring(3);
-        if (status.isEmpty || file.isEmpty) continue;
-        // Handle renames: "old -> new"
-        if (file.contains(' -> ')) file = file.split(' -> ').last;
-        files.add({'status': status, 'file': file, 'selected': true});
+      if (status.error != null) {
+        _addLine('\x1B[0;31m[-] ${status.error}\x1B[0m');
       }
       setState(() {
-        _changedFiles = files;
+        _root = status.root;
+        _changedFiles = [
+          for (final change in status.changes)
+            {'change': change, 'selected': true},
+        ];
         _loading = false;
       });
     } catch (e) {
@@ -137,10 +123,7 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
   Future<void> _discard() async {
     final items = _changedFiles
         .where((f) => f['selected'] == true)
-        .map((f) => DiscardItem(
-              status: f['status'] as String,
-              file: f['file'] as String,
-            ))
+        .map((f) => f['change'] as GitFileChange)
         .toList();
     if (items.isEmpty) return;
 
@@ -157,7 +140,7 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
     );
     try {
       final outcome = await GitDiscardService.discard(
-        repoPath: widget.projectPath,
+        root: _root,
         items: items,
       );
       if (!mounted) return;
@@ -166,6 +149,9 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
       }
       for (final f in outcome.deleted) {
         _addLine('\x1B[0;32m[+] deleted: $f\x1B[0m');
+      }
+      for (final f in outcome.kept) {
+        _addLine('\x1B[0;32m[+] deleted: $f (ignored files stay)\x1B[0m');
       }
       for (final e in outcome.errors) {
         _addLine('\x1B[0;31m[-] $e\x1B[0m');
@@ -184,63 +170,36 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
     setState(() => _running = true);
     context.setDialogRunning(true);
 
-    final selectedFiles = _changedFiles
+    final ticked = _changedFiles
         .where((f) => f['selected'] == true)
+        .map((f) => f['change'] as GitFileChange)
         .toList();
-    final filePaths = selectedFiles.map((f) => f['file'] as String).toList();
     final message = _messageController.text.trim();
+    var committed = false;
 
     try {
-      // git add files one by one
-      _addLine('\x1B[0;34m> git add (${filePaths.length} files)\x1B[0m');
-      for (final file in filePaths) {
-        final addResult = await runGit(
-          ['add', '--', file],
-          workingDir: widget.projectPath,
-        );
-        if (addResult.exitCode != 0) {
-          _addLine('\x1B[0;31m[-] git add failed for: $file\x1B[0m');
-          if ((addResult.stderr as String).trim().isNotEmpty) {
-            _addLine((addResult.stderr as String).trim());
-          }
-          if (mounted) {
-            setState(() => _running = false);
-            context.setDialogRunning(false);
-          }
-          return;
-        }
+      // Empty on a detached HEAD.
+      if (_currentBranch.isNotEmpty) {
+        await GitBranchService.requireHead(widget.projectPath, _currentBranch);
       }
-
-      // git commit -m "message"
-      _addLine('\x1B[0;34m> git commit -m "$message"\x1B[0m');
-      final commitProcess = await startGit(
-        ['commit', '-m', message],
+      _addLine('\x1B[0;34m> git commit -m "$message" '
+          '(${ticked.length} files)\x1B[0m');
+      final outcome = await GitCommitService.commit(
         workingDir: widget.projectPath,
+        message: message,
+        ticked: ticked,
+        onOutput: (line) {
+          if (mounted) _addLine(line);
+        },
       );
-      commitProcess.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) {
-            if (mounted) _addLine(line);
-          });
-      commitProcess.stderr
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .listen((line) {
-            if (mounted) _addLine(line);
-          });
-      final commitExit = await commitProcess.exitCode;
       if (!mounted) return;
-
-      if (commitExit != 0) {
-        _addLine(
-          '\x1B[0;31m[-] ${context.l10n.gitCommitFailed(commitExit)}\x1B[0m',
-        );
+      commitResultLines(context.l10n, outcome).forEach(_addLine);
+      if (!outcome.committed) {
         setState(() => _running = false);
         context.setDialogRunning(false);
         return;
       }
-      _addLine('\x1B[0;32m[+] ${context.l10n.gitCommitDone}\x1B[0m');
+      committed = true;
 
       // Optional push
       if (_pushAfterCommit) {
@@ -249,19 +208,9 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
           ['push'],
           workingDir: widget.projectPath,
         );
-        pushProcess.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-              if (mounted) _addLine(line);
-            });
-        pushProcess.stderr
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-              if (mounted) _addLine(line);
-            });
-        final pushExit = await pushProcess.exitCode;
+        final pushExit = await followProcess(pushProcess, (line) {
+          if (mounted) _addLine(line);
+        });
         if (!mounted) return;
         if (pushExit == 0) {
           _addLine('\x1B[0;32m[+] Push done\x1B[0m');
@@ -270,12 +219,13 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
         }
       }
     } catch (e) {
-      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
+      if (!mounted) return;
+      _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, e)}\x1B[0m');
     }
     if (mounted) {
       setState(() {
         _running = false;
-        _done = true;
+        _done = committed;
       });
       context.setDialogRunning(false);
     }
@@ -399,8 +349,9 @@ class _SimpleGitCommitDialogState extends State<SimpleGitCommitDialog> {
                     itemCount: _changedFiles.length,
                     itemBuilder: (ctx, i) {
                       final f = _changedFiles[i];
-                      final status = f['status'] as String;
-                      final file = f['file'] as String;
+                      final change = f['change'] as GitFileChange;
+                      final status = change.status;
+                      final file = change.label;
                       final selected = f['selected'] as bool;
                       return CheckboxListTile(
                         dense: true,

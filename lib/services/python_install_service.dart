@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'command_runner.dart';
+import 'package:flutter/foundation.dart';
+import 'installer.dart';
 import 'platform_service.dart';
 
 class PythonVersion {
@@ -62,8 +62,9 @@ class PythonInstallService {
             await Process.run('winget', ['--version'], runInShell: true);
         return result.exitCode == 0;
       } else if (PlatformService.isMacOS) {
-        final result =
-            await Process.run('brew', ['--version'], runInShell: true);
+        final result = await Process.run(
+            await PlatformService.brewPath, ['--version'],
+            runInShell: true);
         return result.exitCode == 0;
       } else {
         // Linux: need pkexec + (apt or dnf)
@@ -82,57 +83,39 @@ class PythonInstallService {
     String version,
     void Function(String line) onOutput,
   ) async {
-    final cmd = installCommand(version);
-    onOutput('[+] Running: ${cmd.description}');
-    onOutput('');
+    return runInstaller(installCommand(version), onOutput,
+        done: 'Python $version installed successfully!');
+  }
 
+  /// Whether [uninstall] removes the Python at [executablePath] and no other:
+  /// the package manager only knows it by its [version] (major.minor).
+  ///
+  /// Never on Linux, where the desktop and the system tools need Python.
+  static bool canUninstall(String executablePath, String version) =>
+      PlatformService.isWindows && isFromPythonOrg(executablePath, version) ||
+      PlatformService.isMacOS && isFromHomebrew(executablePath, version);
+
+  /// Whether [executablePath] is in a folder of the python.org installer, which
+  /// is what winget runs. Conda, Scoop, pyenv and others use other folders.
+  @visibleForTesting
+  static bool isFromPythonOrg(String executablePath, String version) {
+    final folder = 'Python${version.replaceAll('.', '')}';
+    return RegExp(
+      r'\\(Programs\\Python|Program Files( \((x86|Arm)\))?)\\' +
+          folder +
+          r'(-32|-arm64)?\\python\.exe$',
+      caseSensitive: false,
+    ).hasMatch(executablePath);
+  }
+
+  @visibleForTesting
+  static bool isFromHomebrew(String executablePath, String version) {
     try {
-      final process = await Process.start(
-        cmd.executable,
-        cmd.args,
-        runInShell: true,
-      );
-
-      String lastLine = '';
-      final stdoutDone = process.stdout
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder && lastLine == cleaned) continue;
-          lastLine = cleaned;
-          onOutput(cleaned);
-        }
-      }).asFuture();
-
-      final stderrDone = process.stderr
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder && lastLine == cleaned) continue;
-          lastLine = cleaned;
-          onOutput('[WARN] $cleaned');
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
-
-      if (exitCode == 0) {
-        onOutput('');
-        onOutput('[+] Python $version installed successfully!');
-      } else {
-        onOutput('');
-        onOutput('[ERROR] Installation failed with exit code $exitCode');
-      }
-
-      return exitCode;
-    } catch (e) {
-      onOutput('[ERROR] $e');
-      return -1;
+      return File(executablePath)
+          .resolveSymbolicLinksSync()
+          .contains('/Cellar/python@$version/');
+    } on FileSystemException {
+      return false;
     }
   }
 
@@ -156,19 +139,8 @@ class PythonInstallService {
         args: ['uninstall', 'python@$version'],
         description: 'brew uninstall python@$version',
       );
-    } else if (PlatformService.isDnf) {
-      return (
-        executable: 'pkexec',
-        args: ['dnf', 'remove', '-y', 'python$version'],
-        description: 'pkexec dnf remove -y python$version',
-      );
-    } else {
-      return (
-        executable: 'pkexec',
-        args: ['apt', 'remove', '-y', 'python$version'],
-        description: 'pkexec apt remove -y python$version',
-      );
     }
+    return null;
   }
 
   /// Uninstall Python with real-time output via callback.
@@ -181,58 +153,8 @@ class PythonInstallService {
       onOutput('[ERROR] Uninstall not supported on this platform');
       return -1;
     }
-    onOutput('[+] Running: ${cmd.description}');
-    onOutput('');
-
-    try {
-      final process = await Process.start(
-        cmd.executable,
-        cmd.args,
-        runInShell: true,
-      );
-
-      String lastLine = '';
-      final stdoutDone = process.stdout
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) { continue; }
-          if (cleaned == CommandRunner.spinnerPlaceholder &&
-              lastLine == cleaned) { continue; }
-          lastLine = cleaned;
-          onOutput(cleaned);
-        }
-      }).asFuture();
-
-      final stderrDone = process.stderr
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) { continue; }
-          if (cleaned == CommandRunner.spinnerPlaceholder &&
-              lastLine == cleaned) { continue; }
-          lastLine = cleaned;
-          onOutput('[WARN] $cleaned');
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
-
-      if (exitCode == 0) {
-        onOutput('');
-        onOutput('[+] Python $version uninstalled successfully!');
-      } else {
-        onOutput('');
-        onOutput('[ERROR] Uninstall failed with exit code $exitCode');
-      }
-
-      return exitCode;
-    } catch (e) {
-      onOutput('[ERROR] $e');
-      return -1;
-    }
+    return runInstaller(cmd, onOutput,
+        done: 'Python $version uninstalled successfully!',
+        failed: 'Uninstall failed');
   }
 }

@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_commit_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
+import 'package:odoo_auto_config/widgets/commit_log.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 
 class RepoStatus {
@@ -44,6 +46,11 @@ class _GitCommitDialogState extends State<GitCommitDialog> {
   bool _done = false;
   bool _pushAfterCommit = true;
 
+  /// Paths of the repos that a run committed, and of those with nothing left to
+  /// do: Commit pressed again after a failure must not do them a second time.
+  final _committed = <String>{};
+  final _finished = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -58,6 +65,7 @@ class _GitCommitDialogState extends State<GitCommitDialog> {
   }
 
   void _addLine(String line) {
+    if (!mounted) return;
     if (line.contains('\r')) line = line.split('\r').last;
     if (line.trim().isEmpty) return;
     setState(() => _logLines.add(line));
@@ -87,20 +95,25 @@ class _GitCommitDialogState extends State<GitCommitDialog> {
       final entries = await addonsDir.list().toList();
       for (final entry in entries) {
         if (entry is! Directory) continue;
-        final gitDir = Directory(p.join(entry.path, '.git'));
-        if (!await gitDir.exists()) continue;
-        final result = await runGit(
-          ['status', '--porcelain'],
-          workingDir: entry.path,
-        );
-        final output = (result.stdout as String).trim();
-        if (output.isEmpty) continue;
-        final fileCount = LineSplitter.split(output).length;
-        _repos.add(RepoStatus(
-          name: p.basename(entry.path),
-          path: entry.path,
-          changedFiles: fileCount,
-        ));
+        try {
+          final gitDir = Directory(p.join(entry.path, '.git'));
+          if (!await gitDir.exists()) continue;
+          final result = await runGit(
+            ['status', '--porcelain'],
+            workingDir: entry.path,
+          );
+          final output = (result.stdout as String).trim();
+          if (output.isEmpty) continue;
+          final fileCount = LineSplitter.split(output).length;
+          _repos.add(RepoStatus(
+            name: p.basename(entry.path),
+            path: entry.path,
+            changedFiles: fileCount,
+          ));
+        } catch (e) {
+          // One folder that cannot be read must not hide the rest.
+          _addLine('\x1B[0;31m[-] ${p.basename(entry.path)}: $e\x1B[0m');
+        }
       }
       _repos.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     } catch (e) {
@@ -129,63 +142,58 @@ class _GitCommitDialogState extends State<GitCommitDialog> {
 
     setState(() => _running = true);
     context.setDialogRunning(_running || _scanning);
+    final l10n = context.l10n;
+    var failed = false;
     for (final repo in selected) {
-      _addLine('\x1B[0;34m[*] ${repo.name}\x1B[0m');
-
-      // git add -A
-      final addResult = await runGit(['add', '-A'], workingDir: repo.path);
-      if (addResult.exitCode != 0) {
-        _addLine('\x1B[0;31m[-] git add failed: ${addResult.stderr}\x1B[0m');
-        continue;
+      if (_finished.contains(repo.path) || _committed.contains(repo.path)) {
+        _addLine('\x1B[0;33m[!] ${l10n.gitCommitAlreadyDone(repo.name)}\x1B[0m');
       }
+      if (_finished.contains(repo.path)) continue;
+      if (_committed.contains(repo.path) && !_pushAfterCommit) continue;
+      try {
+        if (!_committed.contains(repo.path)) {
+          _addLine('\x1B[0;34m[*] ${repo.name}\x1B[0m');
+          final outcome = await GitCommitService.commit(
+            workingDir: repo.path,
+            message: message,
+            onOutput: _addLine,
+          );
+          commitResultLines(l10n, outcome).forEach(_addLine);
+          if (!outcome.committed) {
+            if (outcome.refusal == CommitRefusal.nothing) {
+              _finished.add(repo.path);
+            } else {
+              failed = true;
+            }
+            continue;
+          }
+          _committed.add(repo.path);
+        }
 
-      // git commit
-      final commitResult = await runGit(
-        ['commit', '-m', message],
-        workingDir: repo.path,
-      );
-      final commitOut = (commitResult.stdout as String).trim();
-      if (commitOut.isNotEmpty) _addLine(commitOut);
-      if (commitResult.exitCode != 0) {
-        final errOut = (commitResult.stderr as String).trim();
-        if (errOut.isNotEmpty) _addLine('\x1B[0;31m$errOut\x1B[0m');
+        // git push (optional)
+        if (_pushAfterCommit) {
+          _addLine('\x1B[0;36m[>] Pushing ${repo.name}...\x1B[0m');
+          final pushProcess = await startGit(['push'], workingDir: repo.path);
+          final pushExit = await followProcess(pushProcess, _addLine);
+          if (pushExit == 0) {
+            _finished.add(repo.path);
+          } else {
+            _addLine('\x1B[0;31m[-] Push failed for ${repo.name}\x1B[0m');
+          }
+        }
+
         if (mounted) {
-          _addLine(
-              '\x1B[0;31m[-] ${context.l10n.gitCommitFailed(commitResult.exitCode)}\x1B[0m');
+          _addLine('\x1B[0;32m[+] ${repo.name}: ${context.l10n.gitCommitDone}\x1B[0m');
         }
-        continue;
-      }
-
-      // git push (optional)
-      if (_pushAfterCommit) {
-        _addLine('\x1B[0;36m[>] Pushing ${repo.name}...\x1B[0m');
-        final pushProcess = await startGit(['push'], workingDir: repo.path);
-        pushProcess.stdout
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-          if (mounted) _addLine(line);
-        });
-        pushProcess.stderr
-            .transform(utf8.decoder)
-            .transform(const LineSplitter())
-            .listen((line) {
-          if (mounted) _addLine(line);
-        });
-        final pushExit = await pushProcess.exitCode;
-        if (pushExit != 0 && mounted) {
-          _addLine('\x1B[0;31m[-] Push failed for ${repo.name}\x1B[0m');
-        }
-      }
-
-      if (mounted) {
-        _addLine('\x1B[0;32m[+] ${repo.name}: ${context.l10n.gitCommitDone}\x1B[0m');
+      } catch (e) {
+        failed = true;
+        _addLine('\x1B[0;31m[-] ${repo.name}: $e\x1B[0m');
       }
     }
     if (mounted) {
       setState(() {
         _running = false;
-        _done = true;
+        _done = !failed;
       });
       context.setDialogRunning(_running || _scanning);
     }
@@ -323,14 +331,12 @@ class _GitCommitDialogState extends State<GitCommitDialog> {
                   child: LinearProgressIndicator(),
                 ),
               Flexible(
-                child: Flexible(
-                         child: LogOutput(
-                           lines: _logLines,
-                           maxHeight: AppDialog.logHeightLg,
-                           ansiColors: true,
-                           scrollController: _scrollController,
-                         ),
-                       ),
+                child: LogOutput(
+                  lines: _logLines,
+                  maxHeight: AppDialog.logHeightLg,
+                  ansiColors: true,
+                  scrollController: _scrollController,
+                ),
               ),
             ],
           ),

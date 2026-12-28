@@ -12,10 +12,9 @@
 //
 // Test này gọi TRỰC TIẾP `notifier.loadBranches(workspaceList)` (đã expose
 // `@visibleForTesting`) thay vì đi qua `reload()`. Cách dựng state: build provider
-// với config rỗng (`container.read(otherProjectsProvider.future)` → state non-null,
-// workspaces rỗng → KHÔNG ghi gì xuống StorageService), rồi await loadBranches với
-// list WorkspaceInfo trỏ vào fixture repo thật. Vì gọi & await thẳng nên KHÔNG cần
-// poll timeout, KHÔNG cần HOME override (không ghi config thật của user).
+// với config rỗng trong thư mục tạm (`buildEmptyOtherProjects` → state non-null,
+// workspaces rỗng), rồi await loadBranches với list WorkspaceInfo trỏ vào fixture
+// repo thật. Vì gọi & await thẳng nên KHÔNG cần poll timeout.
 //
 // Verify với N repo (kể cả N > batch size để chạy nhiều vòng batch),
 // behindCount/changedCount/branches của TẤT CẢ repo đều đúng đồng thời — không
@@ -32,6 +31,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/models/workspace_info.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 import 'package:path/path.dart' as p;
+
+import 'support/empty_other_projects.dart';
 
 /// Chạy 1 lệnh git trong [cwd], fail test nếu exitCode != 0.
 Future<void> _git(List<String> args, String cwd) async {
@@ -115,9 +116,8 @@ void main() {
   /// Build provider với config rỗng (không ghi gì) và trả về notifier sẵn sàng.
   Future<OtherProjectsNotifier> buildNotifier(
       ProviderContainer container) async {
-    // build() đọc StorageService (read-only) → state non-null; workspaces rỗng
-    // nên loadBranches scheduled trong build() là no-op (không chạm git/config).
-    await container.read(otherProjectsProvider.future);
+    // workspaces rỗng nên loadBranches scheduled trong build() là no-op.
+    await buildEmptyOtherProjects(container);
     return container.read(otherProjectsProvider.notifier);
   }
 

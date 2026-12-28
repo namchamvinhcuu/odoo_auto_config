@@ -6,6 +6,7 @@ import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/models/python_info.dart';
 import 'package:odoo_auto_config/providers/settings_provider.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
+import 'package:odoo_auto_config/services/python_install_service.dart';
 import 'package:odoo_auto_config/widgets/status_card.dart';
 import 'package:odoo_auto_config/screens/venv_screen.dart';
 import 'python_install_dialog.dart';
@@ -143,15 +144,18 @@ class _PythonTabState extends ConsumerState<PythonTab>
                           info.hasPip),
                       const SizedBox(width: AppSpacing.sm),
                       _envChip(context.l10n.venvModule, info.hasVenv),
-                      const SizedBox(width: AppSpacing.sm),
-                      IconButton(
-                        onPressed: () =>
-                            _showPythonUninstallDialog(notifier, info),
-                        icon: const Icon(Icons.delete_outline),
-                        tooltip: context.l10n.uninstallPython,
-                        color: Colors.red.shade300,
-                        iconSize: AppIconSize.md,
-                      ),
+                      if (PythonInstallService.canUninstall(
+                          info.executablePath, _majorMinor(info.version))) ...[
+                        const SizedBox(width: AppSpacing.sm),
+                        IconButton(
+                          onPressed: () =>
+                              _showPythonUninstallDialog(notifier, info),
+                          icon: const Icon(Icons.delete_outline),
+                          tooltip: context.l10n.uninstallPython,
+                          color: Colors.red.shade300,
+                          iconSize: AppIconSize.md,
+                        ),
+                      ],
                     ],
                   ),
                 ),

@@ -6,7 +6,10 @@ import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/models/workspace_info.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
+import 'package:odoo_auto_config/services/storage_service.dart';
+import 'package:odoo_auto_config/widgets/nginx_removal_message.dart';
 import 'package:odoo_auto_config/widgets/nginx_setup_dialog.dart';
+import 'package:odoo_auto_config/widgets/save_problem.dart';
 import 'package:odoo_auto_config/screens/home_screen.dart';
 
 /// Nginx setup, port change and removal for the Other Projects screen.
@@ -23,6 +26,11 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
       if (warning != null && mounted) {
         message = context.l10n.nginxNotFullyApplied(warning);
       }
+    } on NginxPortsUnclearException catch (e) {
+      debugPrint('[OtherProjectsScreen] $e');
+      if (mounted) {
+        message = context.l10n.nginxPortsUnclear(e.fileName, e.wanted);
+      }
     } catch (e) {
       debugPrint('[OtherProjectsScreen] nginx port update failed for $subdomain: $e');
       if (mounted) message = context.l10n.nginxFailed(e.toString());
@@ -31,6 +39,34 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), backgroundColor: Colors.red),
     );
+  }
+
+  /// The workspace as the config has it now, or null after telling the user why
+  /// nginx cannot be set up: another window removed or linked it meanwhile.
+  Future<WorkspaceInfo?> _entryForSetup(
+      OtherProjectsNotifier notifier, WorkspaceInfo ws) async {
+    void showError(String message) => ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message), backgroundColor: Colors.red),
+        );
+    try {
+      await notifier.reloadList();
+    } catch (e) {
+      debugPrint('[OtherProjectsScreen] reload failed for ${ws.path}: $e');
+      if (mounted) showError(context.l10n.nginxFailed(e.toString()));
+      return null;
+    }
+    final entry = notifier.listed(ws.path);
+    if (entry == null) {
+      if (mounted) context.showSaveProblem(PatchResult.missing);
+      return null;
+    }
+    if (entry.hasNginx && entry.nginxSubdomain != ws.nginxSubdomain) {
+      if (mounted) {
+        showError(context.l10n.nginxAlreadyLinked(entry.nginxSubdomain!));
+      }
+      return null;
+    }
+    return entry;
   }
 
   Future<void> setupNginx(WorkspaceInfo ws) async {
@@ -45,7 +81,8 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
     }
 
     final confDir = (nginx['confDir'] ?? '').toString();
-    final existingSubs = await NginxService.getExistingSubdomains(confDir);
+    final existingSubs =
+        await NginxService.getExistingSubdomains(confDir, suffix);
     final usedPorts = await NginxService.getUsedPorts();
 
     if (!mounted) return;
@@ -61,15 +98,19 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
       ),
     );
     if (result == null) return;
+    final entry = await _entryForSetup(notifier, ws);
+    if (entry == null) return;
+    // The dialog also returns the port it was filled with: only a port the user
+    // changed wins over the one in the config.
+    final port = result.port == ws.port ? entry.port : result.port ?? entry.port;
+    ws = entry;
 
     if (result.isLink) {
       try {
         final dotSuffix = suffix.startsWith('.') ? suffix : '.$suffix';
         final updated = ws.copyWith(nginxSubdomain: () => result.subdomain);
-        await ref
-            .read(otherProjectsProvider.notifier)
-            .updateWorkspace(ws, updated);
-        if (mounted) {
+        final saved = await notifier.updateWorkspace(ws, updated);
+        if (mounted && !context.showSaveProblem(saved)) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -91,7 +132,6 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
       return;
     }
 
-    final port = result.port ?? ws.port;
     if (port == null || port <= 0) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -109,10 +149,12 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
       // Save subdomain and port to workspace
       final updated = ws.copyWith(
         nginxSubdomain: () => result.subdomain,
-        port: result.port ?? port,
+        port: port,
       );
-      await notifier.updateWorkspace(ws, updated);
-      if (mounted) {
+      final saved = await notifier.updateWorkspace(ws, updated);
+      if (mounted &&
+          !context.showSaveProblem(saved,
+              nginxDomain: domain, warning: warning)) {
         ScaffoldMessenger.of(context).showSnackBar(
           warning != null
               ? SnackBar(
@@ -163,24 +205,21 @@ mixin OtherProjectsNginxActions<T extends ConsumerStatefulWidget>
       final nginx = await NginxService.loadSettings();
       final suffix = (nginx['domainSuffix'] ?? '').toString();
       final dotSuffix = suffix.startsWith('.') ? suffix : '.$suffix';
-      final sub = ws.nginxSubdomain ?? subdomain;
-      final warning = await NginxService.removeNginx(sub);
-      // Clear subdomain from workspace
-      final updated = ws.copyWith(nginxSubdomain: () => null);
-      await notifier.updateWorkspace(ws, updated);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          warning != null
-              ? SnackBar(
-                  content: Text(context.l10n.nginxNotFullyApplied(warning)),
-                  backgroundColor: Colors.red,
-                )
-              : SnackBar(
-                  content:
-                      Text(context.l10n.nginxRemoveSuccess('$sub$dotSuffix')),
-                ),
-        );
+      // Another window may have linked another subdomain or removed it meanwhile.
+      await notifier.reloadList();
+      final entry = notifier.listed(ws.path);
+      if (entry == null) {
+        if (mounted) context.showSaveProblem(PatchResult.missing);
+        return;
       }
+      final sub = entry.nginxSubdomain ?? ws.nginxSubdomain ?? subdomain;
+      final removal =
+          entry.hasNginx ? await NginxService.removeNginx(sub) : null;
+      // Clear subdomain from workspace. Nothing to report when the workspace is
+      // gone by now: its nginx is removed either way.
+      await notifier.updateWorkspace(
+          entry, entry.copyWith(nginxSubdomain: () => null));
+      if (mounted) context.showNginxRemoval('$sub$dotSuffix', removal);
     } catch (e) {
       debugPrint('[OtherProjectsScreen] nginx removal failed for ${ws.path}: $e');
       if (mounted) {

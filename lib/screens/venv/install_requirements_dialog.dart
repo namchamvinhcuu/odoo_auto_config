@@ -37,7 +37,7 @@ class _InstallRequirementsDialogState
     setState(() {
       _logs.add('[+] Installing packages from: ${widget.requirementsFile}');
       _logs.add('    Venv: ${widget.venvPath}');
-      _logs.add('    pip: ${PlatformService.venvPip(widget.venvPath)}');
+      _logs.add('    pip: ${PlatformService.venvPython(widget.venvPath)} -m pip');
       _logs.add('');
     });
     if (mounted) context.setDialogRunning(true);

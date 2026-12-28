@@ -5,6 +5,7 @@ import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/models/profile.dart';
 import 'package:odoo_auto_config/providers/profile_provider.dart';
 import 'package:odoo_auto_config/providers/venv_provider.dart';
+import 'package:odoo_auto_config/widgets/save_problem.dart';
 import 'profile_dialog.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -118,6 +119,8 @@ class ProfileScreen extends ConsumerWidget {
 
   Future<void> _createOrEdit(BuildContext context, WidgetRef ref,
       {Profile? existing}) async {
+    // Read before the dialog: a tab switch under it disposes this screen.
+    final notifier = ref.read(profileProvider.notifier);
     // venvProvider is the source of truth for registered venvs (profileProvider
     // only snapshots them at startup, so a venv registered later was missing).
     final venvs = (await ref.read(venvProvider.future)).registeredVenvs;
@@ -129,8 +132,12 @@ class ProfileScreen extends ConsumerWidget {
         venvs: venvs,
       ),
     );
-    if (result != null) {
-      await ref.read(profileProvider.notifier).addOrUpdate(result);
+    if (result == null) return;
+    if (existing == null) {
+      await notifier.add(result);
+    } else {
+      final saved = await notifier.updateProfile(existing, result);
+      if (context.mounted) context.showSaveProblem(saved);
     }
   }
 

@@ -30,8 +30,6 @@ class _NoScanSettingsNotifier extends SettingsNotifier {
   SettingsState build() => const SettingsState();
 }
 
-class _StopBeforeWrite implements Exception {}
-
 void main() {
   late Directory temp;
   late File config;
@@ -440,13 +438,6 @@ void main() {
       notifier = container.read(settingsProvider.notifier);
     });
 
-    /// Các hàm sửa account không trả Future. Xếp hàng sau chúng trong khóa của
-    /// StorageService, rồi dừng trước khi ghi để không tự làm sạch file.
-    Future<void> waitForSave() => expectLater(
-          StorageService.updateSettings((_) => throw _StopBeforeWrite()),
-          throwsA(isA<_StopBeforeWrite>()),
-        );
-
     Future<void> expectSaved(
         List<Map<String, dynamic>> accounts, String? defaultToken) async {
       final settings = (await saved())['settings'] as Map<String, dynamic>;
@@ -461,24 +452,19 @@ void main() {
               const b = {'name': 'b', 'token': _tokenB};
               const edited = {'name': 'a2', 'token': 'fake-token-edited'};
 
-              notifier.addGitAccount(a);
-              await waitForSave();
+              await notifier.addGitAccount(a);
               await expectSaved([a], _tokenA);
 
-              notifier.addGitAccount(b);
-              await waitForSave();
+              await notifier.addGitAccount(b);
               await expectSaved([a, b], _tokenA);
 
-              notifier.editGitAccount(0, edited);
-              await waitForSave();
+              await notifier.editGitAccount(a, edited);
               await expectSaved([edited, b], 'fake-token-edited');
 
-              notifier.deleteGitAccount(0);
-              await waitForSave();
+              await notifier.deleteGitAccount(edited);
               await expectSaved([b], _tokenB);
 
-              notifier.deleteGitAccount(0);
-              await waitForSave();
+              await notifier.deleteGitAccount(b);
               await expectSaved([], null);
             }));
   });

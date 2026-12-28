@@ -94,6 +94,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String configSaveFailed(String error) {
+    return 'Your last change was not saved to the config file, although the app may still show it. Fix the cause, then make the change again. $error';
+  }
+
+  @override
   String get userManual => 'User Manual';
 
   @override
@@ -103,6 +108,23 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get updateInstallFailed =>
       'Failed to install update. Please try again.';
+
+  @override
+  String get updateCheckFailed =>
+      'Could not check for updates. Check the network and try again.';
+
+  @override
+  String updateConfirm(String version) {
+    return 'Version $version is downloaded now. Then all windows of this app close, the Odoo servers started from it stop, and the app opens again. Finish or cancel running work (installs, database restores) in every window first.';
+  }
+
+  @override
+  String updateConfirmPortable(String version) {
+    return 'Version $version is downloaded now. Then all windows of this app close and the Odoo servers started from it stop. Wait a few seconds and open the app again yourself. Finish or cancel running work (installs, database restores) in every window first.';
+  }
+
+  @override
+  String get updateOpenReleasePage => 'Open download page';
 
   @override
   String get install => 'Install';
@@ -255,7 +277,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get gitPullRebaseRefused =>
-      'A rebase or merge is already in progress in this repo. Finish or abort it in a terminal first.';
+      'A rebase, merge, cherry-pick or revert is already in progress in this repo. Finish or abort it in a terminal first.';
+
+  @override
+  String gitHeadOtherBranch(String actual, String expected) {
+    return 'Nothing was done: this repo is now on branch \"$actual\", not on \"$expected\". It may have been switched outside this app. Check the branch, then try again.';
+  }
+
+  @override
+  String get gitHeadDetached =>
+      'Nothing was done: this repo is not on any branch (detached HEAD). Switch to a branch first.';
 
   @override
   String get gitSelectivePull => 'Selective Pull';
@@ -303,8 +334,43 @@ class AppLocalizationsEn extends AppLocalizations {
   String get gitCommitDone => 'Committed successfully!';
 
   @override
+  String gitCommitAlreadyDone(String name) {
+    return '$name: already done in this window. To commit newer changes, open this dialog again.';
+  }
+
+  @override
   String gitCommitFailed(int code) {
     return 'Commit failed with exit code $code';
+  }
+
+  @override
+  String gitCommitConflicts(String files) {
+    return 'Nothing committed, these files still have a conflict: $files. Resolve it and tick them, or run git add on them in a terminal.';
+  }
+
+  @override
+  String gitCommitPartialMerge(String files) {
+    return 'Nothing committed: a merge is in progress and can only be committed as a whole. Staged but not ticked: $files. Tick them too, or unstage them.';
+  }
+
+  @override
+  String gitCommitBlocked(String files) {
+    return 'Nothing committed: these deletions have to be committed too, something new has their place: $files. Tick them as well.';
+  }
+
+  @override
+  String gitCommitLeftOut(String files) {
+    return 'Not in this commit: $files';
+  }
+
+  @override
+  String gitCommitOutdated(String files) {
+    return 'Nothing committed, these files have changed since the list was read: $files. Refresh the list.';
+  }
+
+  @override
+  String gitCommitNestedRepo(String path) {
+    return '$path is left out, there is another git repository in it.';
   }
 
   @override
@@ -1105,6 +1171,26 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String nginxStillUsed(String domain) {
+    return 'Unlinked. $domain keeps running because another project uses the same Nginx config.';
+  }
+
+  @override
+  String nginxConfKept(String file) {
+    return 'The config was not exactly what the app writes, so it was kept as $file in the same folder.';
+  }
+
+  @override
+  String nginxPortsUnclear(String file, String ports) {
+    return 'The project has the new port, but it is unclear which one to replace in $file, so that file was not changed. Edit it yourself and reload Nginx. New port: $ports.';
+  }
+
+  @override
+  String portMismatch(String place, String ports) {
+    return '$place still uses $ports. Edit the project and save it to apply the project\'s ports.';
+  }
+
+  @override
   String get nginxNotConfigured => 'Configure Nginx in Settings first';
 
   @override
@@ -1143,6 +1229,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get startDockerDesktop => 'Start Docker';
+
+  @override
+  String dockerStartDenied(String command) {
+    return 'Docker is running, but your user may not use it. Run this in a terminal, then log out and in again: $command';
+  }
+
+  @override
+  String dockerStartFailed(String error) {
+    return 'Docker could not be started: $error';
+  }
+
+  @override
+  String get dockerStartNoAnswer =>
+      'Docker was started but does not answer yet. Check again in a moment.';
+
+  @override
+  String get envCheckFailed =>
+      'The check failed, so it is unknown what is installed';
 
   @override
   String get starting => 'Starting...';
@@ -1587,6 +1691,59 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noPostgresContainer => 'No PostgreSQL Docker container running';
 
   @override
+  String get dbHostNotSet =>
+      'odoo.conf has no db_host, so Odoo looks for a PostgreSQL installed on this machine, not a Docker container. To use the container, set db_host = localhost.';
+
+  @override
+  String dbOnOtherServer(String name, int port) {
+    return 'Port $port leads to another PostgreSQL server than the Docker container, and it already has a database \"$name\" with data. That one was not touched; the one in the container stays empty. Stop the other server (or SSH tunnel), or give the container another port.';
+  }
+
+  @override
+  String dbOdooCannotOpen(String error) {
+    return 'The database was not initialized, because Odoo\'s Python could not open it with the settings in odoo.conf: $error. Check the user and password, and that no other PostgreSQL uses the same port.';
+  }
+
+  @override
+  String get dbNameInvalid =>
+      'Use only letters without accents, digits, \"_\", \"-\" and \".\" in a database name (63 characters at most, not starting with \"-\" or \".\").';
+
+  @override
+  String get odooConfDbFixedByLaunchJson =>
+      'odoo.conf was updated, but .vscode/launch.json sets the database (-d or --db-filter) and wins over it';
+
+  @override
+  String get noDatabases => 'This PostgreSQL server has no database yet';
+
+  @override
+  String noPostgresContainerOnPort(int port) {
+    return 'No running PostgreSQL Docker container on port $port, the db_port of this project';
+  }
+
+  @override
+  String dbHostRemote(String host) {
+    return 'The database server of this project is on $host. The app can only manage databases in a Docker container on this machine.';
+  }
+
+  @override
+  String dbExistsNotEmpty(String name) {
+    return 'Database \"$name\" already holds data. Nothing was changed: initializing it again would overwrite settings and the admin password. Choose it with \"Select Database\", or enter another name.';
+  }
+
+  @override
+  String get odooConfDbLineMissing =>
+      'odoo.conf was not changed: it has no db_name or dbfilter line';
+
+  @override
+  String get odooConfDbOutsideProject =>
+      'odoo.conf was not changed: the server uses one outside the project folder. Set db_name there by hand.';
+
+  @override
+  String odooConfReadFailed(String error) {
+    return 'Cannot read the ports in odoo.conf: $error';
+  }
+
+  @override
   String listDatabasesFailed(String error) {
     return 'Cannot list databases: $error';
   }
@@ -1816,6 +1973,43 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String gitBranchStaleUnpushed(int count) {
+    return '$count commit(s) are on no remote: lost unless another branch has them';
+  }
+
+  @override
+  String get gitBranchStaleUnknown =>
+      'Could not check whether its commits are on a remote';
+
+  @override
+  String get gitBranchNoneStale =>
+      'No stale branches: apart from the one checked out, every branch that follows a remote branch still has it.';
+
+  @override
+  String gitBranchOnlyCopy(int count, String branch) {
+    return '$count commit(s) exist only on \"$branch\". Deleting it here and on the remote loses them.';
+  }
+
+  @override
+  String gitBranchPRUnknown(String branch) {
+    return 'Could not check whether \"$branch\" has an open pull request.';
+  }
+
+  @override
+  String gitBranchCopiesUnknown(String branch, String reason) {
+    return 'Could not check whether other branches have the commits of \"$branch\", they may be lost: $reason';
+  }
+
+  @override
+  String gitBranchFetchFailed(String reason) {
+    return 'Could not update from the remote, so what is shown about it may be out of date: $reason';
+  }
+
+  @override
+  String get gitBranchShallow =>
+      'Shallow clone: other branches of the remote are not listed.';
+
+  @override
   String gitMergeInto(String source, String target) {
     return 'Merge $source into $target';
   }
@@ -1940,6 +2134,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get publishModulesSelect => 'Select modules to publish';
 
   @override
+  String get publishModulesUnfinished => 'Unfinished: publish it again';
+
+  @override
+  String get publishModulesOtherRepo =>
+      'this folder already is a git repository of its own';
+
+  @override
   String get publishModulesPublish => 'Publish';
 
   @override
@@ -2006,10 +2207,21 @@ class AppLocalizationsEn extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count untracked files',
-      one: '1 untracked file',
+      other: '$count new files',
+      one: '1 new file',
     );
     return '$_temp0 will be permanently deleted from disk.';
+  }
+
+  @override
+  String discardFolderWarning(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count new folders',
+      one: '1 new folder',
+    );
+    return '$_temp0 will be permanently deleted with everything inside, except ignored files.';
   }
 
   @override
@@ -2037,6 +2249,105 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get noGitAccountsConfigured =>
       'No Git accounts configured. Add in Settings > Git.';
+
+  @override
+  String get entryMissing =>
+      'This item is no longer in the list, so the change was not saved. Another window may have removed it.';
+
+  @override
+  String get entryConfigUnreadable =>
+      'The app cannot read its config file, so the change was not saved.';
+
+  @override
+  String nginxAlreadyLinked(String subdomain) {
+    return 'Another window has already linked this item to the subdomain \"$subdomain\", so nothing was changed.';
+  }
+
+  @override
+  String folderTaken(String path) {
+    return '$path already exists and is not empty, so nothing was changed.';
+  }
+
+  @override
+  String folderTakenUse(String action) {
+    return 'To use that folder, close this dialog and choose \"$action\".';
+  }
+
+  @override
+  String get folderTakenOtherName =>
+      'Enter another name or choose another folder.';
+
+  @override
+  String get folderTakenPostgres =>
+      'If it is a PostgreSQL project, start it with \"docker compose up -d\" in that folder. Otherwise choose another base directory.';
+
+  @override
+  String postgresStartFailed(String path, String error) {
+    return 'The files were created in $path, but the container did not start: $error';
+  }
+
+  @override
+  String get postgresStartRetry =>
+      'Fix the cause, change the port if needed, then create again.';
+
+  @override
+  String postgresActionFailed(String error) {
+    return 'PostgreSQL command failed: $error';
+  }
+
+  @override
+  String get folderNameInvalid => 'Enter a folder name without / or \\.';
+
+  @override
+  String folderKept(String path) {
+    return '$path was kept, because the app cannot tell whether the project was saved.';
+  }
+
+  @override
+  String postgresDockerUnreachable(String error) {
+    return 'Docker did not answer, so nothing was created: $error';
+  }
+
+  @override
+  String postgresContainerExists(String name, String folder) {
+    return 'Nothing was created, because it would replace the existing container \"$name\" (folder: $folder). Start that container instead, or remove it first if you no longer need it.';
+  }
+
+  @override
+  String venvNotDeletedNoVenv(String path) {
+    return 'Not deleted: $path is not a virtual environment (it has no pyvenv.cfg).';
+  }
+
+  @override
+  String venvNotDeleted(String path, String entries) {
+    return 'Not deleted: $path also holds files that are not part of the virtual environment: $entries';
+  }
+
+  @override
+  String venvScanFailed(String error) {
+    return 'Scan failed: $error';
+  }
+
+  @override
+  String nginxFolderNotDeleted(String path) {
+    return 'Nothing was deleted and the settings were kept: $path does not hold both nginx.conf and conf.d.';
+  }
+
+  @override
+  String nginxLeftBehind(String domain) {
+    return 'Nginx was already set up for $domain and stays in place.';
+  }
+
+  @override
+  String get entryPathTaken =>
+      'This folder is already in the list, so nothing was changed.';
+
+  @override
+  String get gitAccountNameTaken => 'Another account already has this name.';
+
+  @override
+  String get gitAccountMissing =>
+      'This account is no longer in the config file, so nothing was changed. Another window may have removed or renamed it.';
 
   @override
   String get gitAccountsUnreadable =>

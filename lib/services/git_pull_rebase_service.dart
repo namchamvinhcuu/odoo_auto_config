@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -43,17 +42,21 @@ class GitPullRebaseService {
   /// True while a rebase is stopped in [workingDir] (`rebase-merge`, or
   /// `rebase-apply` which also covers `git am`).
   static Future<bool> isRebaseInProgress(String workingDir) async =>
-      await _gitPathExists(workingDir, 'rebase-merge') ||
-      await _gitPathExists(workingDir, 'rebase-apply');
+      await gitPathExists(workingDir, 'rebase-merge') ||
+      await gitPathExists(workingDir, 'rebase-apply');
 
   /// True when the repo is in the middle of something we must not touch: a
-  /// stopped rebase/`am`, a merge, or unresolved conflicts.
-  static Future<bool> _isBusy(String workingDir) async =>
+  /// stopped rebase/`am`, merge, cherry-pick or revert, or unresolved conflicts.
+  /// (A checkout ends a cherry-pick or revert with only a warning.)
+  static Future<bool> isBusy(String workingDir) async =>
       await isRebaseInProgress(workingDir) ||
-      await _gitPathExists(workingDir, 'MERGE_HEAD') ||
+      await gitPathExists(workingDir, 'MERGE_HEAD') ||
+      await gitPathExists(workingDir, 'CHERRY_PICK_HEAD') ||
+      await gitPathExists(workingDir, 'REVERT_HEAD') ||
       await _hasUnmergedFiles(workingDir);
 
-  static Future<bool> _gitPathExists(String workingDir, String name) async {
+  /// Whether [name] exists in the `.git` folder of [workingDir].
+  static Future<bool> gitPathExists(String workingDir, String name) async {
     final result = await runGit(
       ['rev-parse', '--git-path', name],
       workingDir: workingDir,
@@ -83,7 +86,7 @@ class GitPullRebaseService {
   static Future<bool> canOfferPullRebase(String workingDir) async {
     final d = await GitBranchService.loadUpstreamDivergence(workingDir);
     if (!d.hasUpstream || d.ahead == 0 || d.behind == 0) return false;
-    return !await _isBusy(workingDir);
+    return !await isBusy(workingDir);
   }
 
   /// Push was rejected: refresh the remote-tracking ref, then report whether the
@@ -94,7 +97,7 @@ class GitPullRebaseService {
     final fetched = await GitBranchService.fetchThenDiverge(workingDir);
     final d = fetched.divergence;
     if (fetched.fetchFailed || !d.hasUpstream || d.behind == 0) return false;
-    return !await _isBusy(workingDir);
+    return !await isBusy(workingDir);
   }
 
   /// Run `git pull --rebase --autostash`, streaming every output line to
@@ -109,28 +112,14 @@ class GitPullRebaseService {
     String workingDir, {
     required void Function(String line) onOutput,
   }) async {
-    if (await _isBusy(workingDir)) {
+    if (await isBusy(workingDir)) {
       return (outcome: PullRebaseOutcome.refused, exitCode: 0);
     }
     final process = await startGit(
       ['pull', '--rebase', '--autostash'],
       workingDir: workingDir,
     );
-    // allowMalformed: a decode error here would skip the abort below and leave
-    // a conflicted run mid-rebase.
-    const decoder = Utf8Decoder(allowMalformed: true);
-    final stdoutDone = process.stdout
-        .transform(decoder)
-        .transform(const LineSplitter())
-        .listen(onOutput)
-        .asFuture();
-    final stderrDone = process.stderr
-        .transform(decoder)
-        .transform(const LineSplitter())
-        .listen(onOutput)
-        .asFuture();
-    final exitCode = await process.exitCode;
-    await Future.wait([stdoutDone, stderrDone]);
+    final exitCode = await followProcess(process, onOutput);
 
     if (exitCode == 0) {
       // Exit 0 does not mean clean: an autostash that conflicts on re-apply

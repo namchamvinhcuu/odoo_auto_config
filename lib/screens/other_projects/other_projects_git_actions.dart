@@ -102,10 +102,15 @@ mixin OtherProjectsGitActions<T extends ConsumerStatefulWidget>
       ).showSnackBar(SnackBar(content: Text(context.l10n.gitPullNotARepo)));
       return;
     }
+    final branch =
+        ref.read(otherProjectsProvider).valueOrNull?.branches[ws.path] ?? '';
     AppDialog.show(
       context: context,
-      builder: (ctx) =>
-          SimpleGitPushDialog(projectName: ws.name, projectPath: ws.path),
+      builder: (ctx) => SimpleGitPushDialog(
+        projectName: ws.name,
+        projectPath: ws.path,
+        currentBranch: branch,
+      ),
     ).then((_) {
       if (mounted) {
         ref.read(otherProjectsProvider.notifier).loadBranchStatus(ws.path);

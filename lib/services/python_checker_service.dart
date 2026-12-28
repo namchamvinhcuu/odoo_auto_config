@@ -1,13 +1,19 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:odoo_auto_config/models/python_info.dart';
 import 'platform_service.dart';
 
 class PythonCheckerService {
+  /// Test-only seam: detection runs every Python of the machine.
+  @visibleForTesting
+  static List<String> Function() candidates =
+      () => PlatformService.pythonCandidates;
+
   Future<List<PythonInfo>> detectAll() async {
     final List<PythonInfo> results = [];
     final seen = <String>{};
 
-    for (final candidate in PlatformService.pythonCandidates) {
+    for (final candidate in candidates()) {
       try {
         final info = await checkPython(candidate);
         if (info != null && !seen.contains(info.executablePath)) {

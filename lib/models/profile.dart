@@ -1,3 +1,5 @@
+import 'json_values.dart';
+
 enum ProfileCategory { odoo, general }
 
 class Profile {
@@ -55,22 +57,21 @@ class Profile {
       };
 
   factory Profile.fromJson(Map<String, dynamic> json) => Profile(
-        id: json['id'] as String? ?? '',
-        name: json['name'] as String? ?? '',
+        id: (json['id'] ?? '').toString(),
+        name: (json['name'] ?? '').toString(),
         category: ProfileCategory.values.firstWhere(
-          (e) => e.name == (json['category'] as String? ?? 'odoo'),
+          (e) => e.name == json['category'],
           orElse: () => ProfileCategory.odoo,
         ),
-        venvPath: json['venvPath'] as String? ?? '',
-        odooBinPath: json['odooBinPath'] as String? ?? '',
+        venvPath: (json['venvPath'] ?? '').toString(),
+        odooBinPath: (json['odooBinPath'] ?? '').toString(),
         odooSourcePath: (json['odooSourcePath'] ?? '').toString(),
-        odooVersion: json['odooVersion'] as int? ?? 17,
-        createAddons: json['createAddons'] as bool? ?? true,
-        createThirdPartyAddons:
-            json['createThirdPartyAddons'] as bool? ?? true,
-        createConfigDir: json['createConfigDir'] as bool? ?? true,
+        odooVersion: intOf(json['odooVersion']) ?? 17,
+        createAddons: boolOf(json['createAddons']) ?? true,
+        createThirdPartyAddons: boolOf(json['createThirdPartyAddons']) ?? true,
+        createConfigDir: boolOf(json['createConfigDir']) ?? true,
         dbHost: (json['dbHost'] ?? 'localhost').toString(),
-        dbPort: json['dbPort'] as int? ?? 5432,
+        dbPort: intOf(json['dbPort']) ?? 5432,
         dbUser: (json['dbUser'] ?? 'odoo').toString(),
         dbPassword: (json['dbPassword'] ?? '').toString(),
         dbSslmode: (json['dbSslmode'] ?? 'prefer').toString(),

@@ -77,7 +77,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
       );
       path = result?.files.single.path;
     }
-    if (path != null) {
+    if (path != null && mounted) {
       setState(() => _odooBinPath = path!);
     }
   }
@@ -93,7 +93,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
         dialogTitle: context.l10n.selectOdooSourceDirectory,
       );
     }
-    if (path != null) {
+    if (path != null && mounted) {
       setState(() => _odooSourcePath = path!);
     }
   }
@@ -413,7 +413,8 @@ class _ProfileDialogState extends State<ProfileDialog> {
           onPressed:
               (_nameController.text.isNotEmpty &&
                       (_category == ProfileCategory.general ||
-                          _odooBinPath.isNotEmpty))
+                          (_venvPath.isNotEmpty &&
+                              _odooBinPath.isNotEmpty)))
                   ? _save
                   : null,
           child: Text(isEdit ? context.l10n.save : context.l10n.create),

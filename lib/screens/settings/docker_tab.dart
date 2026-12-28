@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/providers/settings_provider.dart';
+import 'package:odoo_auto_config/widgets/docker_start.dart';
 import 'docker_install_dialog.dart';
 
 class DockerTab extends ConsumerWidget {
@@ -86,7 +87,10 @@ class DockerTab extends ConsumerWidget {
                         const SizedBox(width: AppSpacing.lg),
                         FilledButton.icon(
                           onPressed:
-                              s.startingDocker ? null : () => notifier.startDocker(),
+                              s.startingDocker
+                                  ? null
+                                  : () => startDockerAndReport(
+                                      context, notifier.startDocker),
                           icon: s.startingDocker
                               ? const SizedBox(
                                   width: AppIconSize.md,

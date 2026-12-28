@@ -83,10 +83,23 @@ class OdooLaunchConfigService {
     if (await launchFile.exists()) {
       try {
         final json = decodeLaunchJson(await launchFile.readAsString());
-        final configs = json['configurations'] as List?;
-        if (configs != null && configs.isNotEmpty) {
-          final config = configs.first as Map<String, dynamic>;
-          python = config['python']?.toString();
+        final configs = (json['configurations'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        if (configs.isNotEmpty) {
+          // VSCode may list others first, such as "Python: Current File".
+          final config = configs.firstWhere(
+            (c) => (c['program'] ?? '').toString().endsWith('odoo-bin'),
+            orElse: () => configs.first,
+          );
+          final interpreter = config['python']?.toString();
+          if (interpreter != null) {
+            python = _resolveWorkspace(interpreter, projectPath);
+            // `venv/bin/python` is in the project, `python3` is on the PATH.
+            if (python.contains(RegExp(r'[/\\]'))) {
+              python = p.join(projectPath, python);
+            }
+          }
           final program = config['program']?.toString();
           if (program != null) {
             odooBin = _resolveWorkspace(program, projectPath);
@@ -141,13 +154,13 @@ class OdooLaunchConfigService {
   }
 
   static int? httpPortFromArgs(List<String> args) =>
-      int.tryParse(_argValue(args, const ['--http-port', '-p']) ?? '');
+      int.tryParse(argValue(args, const ['--http-port', '-p']) ?? '');
 
   static int? longpollingPortFromArgs(List<String> args) => int.tryParse(
-      _argValue(args, const ['--gevent-port', '--longpolling-port']) ?? '');
+      argValue(args, const ['--gevent-port', '--longpolling-port']) ?? '');
 
   /// Value of an option, any of [names], given as `name value` or `name=value`.
-  static String? _argValue(List<String> args, List<String> names) {
+  static String? argValue(List<String> args, List<String> names) {
     for (var i = 0; i < args.length; i++) {
       for (final name in names) {
         if (args[i].startsWith('$name=')) {
@@ -163,18 +176,27 @@ class OdooLaunchConfigService {
     if (confPath == null) return null;
     try {
       final content = await File(confPath).readAsString();
-      final m = RegExp(r'^\s*http_port\s*[=:]\s*(\d+)', multiLine: true)
-          .firstMatch(content);
-      if (m != null) return int.tryParse(m.group(1)!);
-    } catch (_) {}
-    return null;
+      // `xmlrpc_port` is the old name, still accepted by Odoo 17. The last line
+      // wins.
+      final m = RegExp(r'^[ \t]*(?:http|xmlrpc)_port[ \t]*[=:][ \t]*(\d+)',
+              multiLine: true, caseSensitive: false)
+          .allMatches(content)
+          .lastOrNull;
+      return m == null ? _odooDefaultHttpPort : int.tryParse(m.group(1)!);
+    } catch (e) {
+      debugPrint('[OdooLaunchConfigService] cannot read $confPath: $e');
+      return null;
+    }
   }
+
+  /// What Odoo uses when its conf names no port.
+  static const _odooDefaultHttpPort = 8069;
 
   static String _resolveWorkspace(String value, String projectPath) =>
       value.replaceAll(r'${workspaceFolder}', projectPath);
 
   static String? _confFromArgs(List<String> args) =>
-      _argValue(args, const ['--config', '-c']);
+      argValue(args, const ['--config', '-c']);
 
   static Future<String?> _firstExisting(List<String> candidates) async {
     for (final c in candidates) {

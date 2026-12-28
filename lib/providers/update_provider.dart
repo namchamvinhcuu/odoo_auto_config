@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/services/update_service.dart';
 
@@ -14,38 +14,34 @@ class UpdateState {
 class UpdateNotifier extends Notifier<UpdateState> {
   @override
   UpdateState build() {
-    Future.microtask(() => checkForUpdate());
+    Future.microtask(() async {
+      try {
+        await checkForUpdate();
+      } catch (e) {
+        // Nobody asked: often just offline.
+        debugPrint('[Update] cannot check: $e');
+      }
+    });
     return const UpdateState();
   }
 
-  Future<void> checkForUpdate() async {
+  /// True when there is a newer version. Throws when that cannot be found out.
+  Future<bool> checkForUpdate() async {
     final info = await UpdateService.checkForUpdate();
-    if (info != null && info.hasUpdate) {
-      state = UpdateState(info: info);
-    }
+    if (info.hasUpdate && !state.updating) state = UpdateState(info: info);
+    return info.hasUpdate;
   }
 
-  /// Returns true if install succeeded (app will relaunch), false on failure.
-  Future<bool> performUpdate() async {
+  /// Closes the app when it works; throws when it does not.
+  Future<void> performUpdate() async {
     final info = state.info;
-    if (info == null || info.downloadUrl == null || info.assetName == null) {
-      return false;
-    }
+    if (info == null || state.updating) return;
     state = UpdateState(info: info, updating: true);
-
-    final path = await UpdateService.download(info.downloadUrl!, info.assetName!);
-    if (path == null) {
-      state = UpdateState(info: info, updating: false);
-      return false;
+    try {
+      await UpdateService.install(info);
+    } finally {
+      state = UpdateState(info: info);
     }
-
-    final installed = await UpdateService.install(path);
-    if (!installed) {
-      try { File(path).deleteSync(); } catch (_) {}
-      state = UpdateState(info: info, updating: false);
-      return false;
-    }
-    return true;
   }
 
   void dismiss() {

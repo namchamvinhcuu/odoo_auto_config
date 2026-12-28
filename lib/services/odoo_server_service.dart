@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 /// Spawns and terminates an Odoo server process (`python odoo-bin ...`).
 ///
 /// Pure IO helper — process lifecycle/state is owned by the Riverpod notifier.
@@ -28,29 +30,65 @@ class OdooServerService {
   /// Terminate the server and any workers it spawned (Odoo prefork).
   ///
   /// `process.kill()` alone only signals the parent, leaving prefork workers
-  /// orphaned. Windows uses `taskkill /T` (tree); Unix kills direct children
-  /// via `pkill -P` then SIGTERM→SIGKILL the parent with a short grace period.
+  /// orphaned. Windows uses `taskkill /T` (tree); Unix signals the direct
+  /// children and the parent: SIGTERM, then SIGKILL after a short grace period.
+  ///
+  /// Returns once the process is gone, so its port is free again. Every wait is
+  /// bounded: SIGKILL is sent within 3 seconds even when `pgrep` hangs.
   static Future<void> killTree(Process process) async {
     final pid = process.pid;
     if (Platform.isWindows) {
       try {
         await Process.run('taskkill', ['/PID', '$pid', '/T', '/F'],
-            runInShell: true);
-      } catch (_) {}
+                runInShell: true)
+            .timeout(const Duration(seconds: 2));
+      } catch (e) {
+        debugPrint('[OdooServerService] taskkill $pid: $e');
+        process.kill();
+      }
+      await _exited(process, const Duration(seconds: 2));
       return;
     }
 
-    // Unix: children first, then the parent.
-    try {
-      await Process.run('pkill', ['-TERM', '-P', '$pid']);
-    } catch (_) {}
+    // Listed before the parent dies: afterwards they are no longer its children.
+    final children = await _childrenOf(pid);
+    for (final child in children) {
+      Process.killPid(child, ProcessSignal.sigterm);
+    }
     process.kill(ProcessSignal.sigterm);
 
     // Grace period, then force-kill anything still alive.
-    await Future.delayed(const Duration(milliseconds: 800));
-    try {
-      await Process.run('pkill', ['-KILL', '-P', '$pid']);
-    } catch (_) {}
+    if (!await _exited(process, const Duration(milliseconds: 800))) {
+      children.addAll(await _childrenOf(pid));
+    }
+    for (final child in children) {
+      Process.killPid(child, ProcessSignal.sigkill);
+    }
     process.kill(ProcessSignal.sigkill);
+    if (!await _exited(process, const Duration(seconds: 2))) {
+      debugPrint('[OdooServerService] process $pid is still alive');
+    }
   }
+
+  static Future<Set<int>> _childrenOf(int pid) async {
+    try {
+      final result =
+          await Process.run('pgrep', ['-P', '$pid'], runInShell: false)
+              .timeout(const Duration(seconds: 1));
+      return result.stdout
+          .toString()
+          .split('\n')
+          .map((line) => int.tryParse(line.trim()))
+          .nonNulls
+          .toSet();
+    } catch (e) {
+      debugPrint('[OdooServerService] pgrep $pid: $e');
+      return {};
+    }
+  }
+
+  static Future<bool> _exited(Process process, Duration limit) => process
+      .exitCode
+      .then((_) => true)
+      .timeout(limit, onTimeout: () => false);
 }

@@ -1,11 +1,11 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
 import 'package:odoo_auto_config/services/git_pull_rebase_service.dart';
+import 'package:odoo_auto_config/widgets/git_error_text.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 import 'package:odoo_auto_config/widgets/pull_rebase_log.dart';
 
@@ -26,11 +26,16 @@ class SimpleGitPushDialog extends StatefulWidget {
   /// and here the branch already has the work we want to publish.
   final String? publishBranch;
 
+  /// The branch the user saw when they chose Push, empty when it is not known. A
+  /// plain push is refused when another one is checked out by now.
+  final String currentBranch;
+
   const SimpleGitPushDialog({
     super.key,
     required this.projectName,
     required this.projectPath,
     this.publishBranch,
+    this.currentBranch = '',
   });
 
   @override
@@ -89,7 +94,9 @@ class _SimpleGitPushDialogState extends State<SimpleGitPushDialog> {
         }
       }
     } catch (e) {
-      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
+      if (mounted) {
+        _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, e)}\x1B[0m');
+      }
     }
     if (mounted) {
       setState(() => _running = false);
@@ -101,25 +108,20 @@ class _SimpleGitPushDialogState extends State<SimpleGitPushDialog> {
   /// write the result line. Returns the exit code.
   Future<int> _push() async {
     final branch = widget.publishBranch;
+    if (branch == null) await _requireShownBranch();
     final process = await startGit(
-      branch == null ? ['push'] : ['push', '-u', 'origin', branch],
+      branch == null ? ['push'] : GitBranchService.publishArgs(branch),
       workingDir: widget.projectPath,
+      shell: false,
     );
-    process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (mounted) _addLine(line);
-        });
     // git push reports progress AND rejection reasons on stderr — surface it
     // instead of leaving a silent failure.
-    process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (mounted) _addLine(line);
-        });
-    final exitCode = await process.exitCode;
+    final exitCode = await followProcess(process, (line) {
+      if (mounted) _addLine(line);
+    });
+    if (branch != null && exitCode == 0) {
+      await GitBranchService.rememberPublished(widget.projectPath, branch);
+    }
     if (mounted) {
       if (exitCode == 0) {
         _addLine('\x1B[0;32m[+] ${context.l10n.gitPushDone}\x1B[0m');
@@ -132,6 +134,14 @@ class _SimpleGitPushDialogState extends State<SimpleGitPushDialog> {
     return exitCode;
   }
 
+  Future<void> _requireShownBranch() async {
+    if (widget.currentBranch.isEmpty) return;
+    await GitBranchService.requireHead(
+      widget.projectPath,
+      widget.currentBranch,
+    );
+  }
+
   Future<void> _pullRebaseAndPush() async {
     setState(() {
       _canPullRebase = false;
@@ -139,6 +149,7 @@ class _SimpleGitPushDialogState extends State<SimpleGitPushDialog> {
     });
     context.setDialogRunning(true);
     try {
+      await _requireShownBranch();
       _addLine('\x1B[0;33m[~] git pull --rebase --autostash\x1B[0m');
       final result = await GitPullRebaseService.pullRebase(
         widget.projectPath,
@@ -151,7 +162,9 @@ class _SimpleGitPushDialogState extends State<SimpleGitPushDialog> {
         if (pullRebaseRebased(result)) await _push();
       }
     } catch (e) {
-      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
+      if (mounted) {
+        _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, e)}\x1B[0m');
+      }
     }
     if (mounted) {
       setState(() => _running = false);

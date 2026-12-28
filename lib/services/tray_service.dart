@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:system_tray/system_tray.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:odoo_auto_config/services/app_shutdown.dart';
 import 'package:odoo_auto_config/services/instance_service.dart';
 
 class TrayService {
@@ -85,7 +86,7 @@ class TrayService {
     // Give other instances time to receive the signal, then exit self
     await Future.delayed(const Duration(milliseconds: 500));
     await cleanup();
-    exit(0);
+    await AppShutdown.run();
   }
 
   /// Hide window to tray (minimize to system tray).

@@ -178,6 +178,7 @@ MODULES_INSTALL=()
 MODULES_UPGRADE=()
 MODULES_IGNORE=()
 MODULES_ERROR=()
+LIST_FAILED=0
 
 # ========== Helpers ==========
 log() {
@@ -208,6 +209,8 @@ clone_or_update_repo() {
 
         if [[ $pull_exit_code -ne 0 ]]; then
             log "${RED}Pull failed for $REPO_NAME${RESET}"
+            # Not the token an old remote URL may hold.
+            printf '%s\n' "$pull_output" | sed -E 's#(https?://)[^/[:space:]]*@#\1#g'
             MODULES_ERROR+=("$REPO_NAME")
         elif echo "$pull_output" | grep -qE "Already up to date|Already up-to-date"; then
             log "No changes for $REPO_NAME"
@@ -240,12 +243,19 @@ process_modules() {
     local PAGE=1
     while :; do
         # Header goes in via a stdin curl config (-K -), NOT -H: argv is visible to `ps`.
-        RESPONSE=$(curl -s -K - \
+        if ! RESPONSE=$(curl -sS -K - \
             "https://api.github.com/orgs/$ORG_NAME/repos?per_page=100&page=$PAGE" \
-            <<< "header = \"Authorization: token $TOKEN\"")
+            <<< "header = \"Authorization: token $TOKEN\""); then
+            log "${RED}Cannot reach GitHub${RESET}"
+            LIST_FAILED=1
+            break
+        fi
 
-        if echo "$RESPONSE" | jq -e '.message' >/dev/null 2>&1; then
-            log "${RED}API Error: $(echo "$RESPONSE" | jq -r '.message')${RESET}"
+        if ! echo "$RESPONSE" | jq -e 'type == "array"' >/dev/null 2>&1; then
+            local reason
+            reason=$(echo "$RESPONSE" | jq -r '.message // empty' 2>/dev/null)
+            log "${RED}API Error: ${reason:-unexpected answer from GitHub}${RESET}"
+            LIST_FAILED=1
             break
         fi
 
@@ -295,6 +305,7 @@ main() {
     log "${GREEN}Starting sync for organization: $ORG_NAME${RESET}"
     process_modules
     show_summary
+    [[ $LIST_FAILED -eq 0 && ${#MODULES_ERROR[@]} -eq 0 ]] || exit 1
 }
 
 main "$@"

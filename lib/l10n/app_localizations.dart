@@ -256,6 +256,12 @@ abstract class AppLocalizations {
   /// **'The app could not read its config file and started a new one. Your old data is in {path}. To get it back: open the folder, fix that file (valid JSON, UTF-8, original structure), close every app window, delete the new {name}, then rename the fixed file to {name}. Changes made since then are lost. The old file contains tokens and passwords, so delete it if you do not need it.'**
   String configUnreadableMovedAside(String path, String name);
 
+  /// No description provided for @configSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your last change was not saved to the config file, although the app may still show it. Fix the cause, then make the change again. {error}'**
+  String configSaveFailed(String error);
+
   /// No description provided for @userManual.
   ///
   /// In en, this message translates to:
@@ -273,6 +279,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to install update. Please try again.'**
   String get updateInstallFailed;
+
+  /// No description provided for @updateCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check for updates. Check the network and try again.'**
+  String get updateCheckFailed;
+
+  /// No description provided for @updateConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} is downloaded now. Then all windows of this app close, the Odoo servers started from it stop, and the app opens again. Finish or cancel running work (installs, database restores) in every window first.'**
+  String updateConfirm(String version);
+
+  /// No description provided for @updateConfirmPortable.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} is downloaded now. Then all windows of this app close and the Odoo servers started from it stop. Wait a few seconds and open the app again yourself. Finish or cancel running work (installs, database restores) in every window first.'**
+  String updateConfirmPortable(String version);
+
+  /// No description provided for @updateOpenReleasePage.
+  ///
+  /// In en, this message translates to:
+  /// **'Open download page'**
+  String get updateOpenReleasePage;
 
   /// No description provided for @install.
   ///
@@ -541,8 +571,20 @@ abstract class AppLocalizations {
   /// No description provided for @gitPullRebaseRefused.
   ///
   /// In en, this message translates to:
-  /// **'A rebase or merge is already in progress in this repo. Finish or abort it in a terminal first.'**
+  /// **'A rebase, merge, cherry-pick or revert is already in progress in this repo. Finish or abort it in a terminal first.'**
   String get gitPullRebaseRefused;
+
+  /// No description provided for @gitHeadOtherBranch.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was done: this repo is now on branch \"{actual}\", not on \"{expected}\". It may have been switched outside this app. Check the branch, then try again.'**
+  String gitHeadOtherBranch(String actual, String expected);
+
+  /// No description provided for @gitHeadDetached.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was done: this repo is not on any branch (detached HEAD). Switch to a branch first.'**
+  String get gitHeadDetached;
 
   /// No description provided for @gitSelectivePull.
   ///
@@ -622,11 +664,53 @@ abstract class AppLocalizations {
   /// **'Committed successfully!'**
   String get gitCommitDone;
 
+  /// No description provided for @gitCommitAlreadyDone.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}: already done in this window. To commit newer changes, open this dialog again.'**
+  String gitCommitAlreadyDone(String name);
+
   /// No description provided for @gitCommitFailed.
   ///
   /// In en, this message translates to:
   /// **'Commit failed with exit code {code}'**
   String gitCommitFailed(int code);
+
+  /// No description provided for @gitCommitConflicts.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing committed, these files still have a conflict: {files}. Resolve it and tick them, or run git add on them in a terminal.'**
+  String gitCommitConflicts(String files);
+
+  /// No description provided for @gitCommitPartialMerge.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing committed: a merge is in progress and can only be committed as a whole. Staged but not ticked: {files}. Tick them too, or unstage them.'**
+  String gitCommitPartialMerge(String files);
+
+  /// No description provided for @gitCommitBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing committed: these deletions have to be committed too, something new has their place: {files}. Tick them as well.'**
+  String gitCommitBlocked(String files);
+
+  /// No description provided for @gitCommitLeftOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Not in this commit: {files}'**
+  String gitCommitLeftOut(String files);
+
+  /// No description provided for @gitCommitOutdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing committed, these files have changed since the list was read: {files}. Refresh the list.'**
+  String gitCommitOutdated(String files);
+
+  /// No description provided for @gitCommitNestedRepo.
+  ///
+  /// In en, this message translates to:
+  /// **'{path} is left out, there is another git repository in it.'**
+  String gitCommitNestedRepo(String path);
 
   /// No description provided for @gitCommitAndPush.
   ///
@@ -2032,6 +2116,30 @@ abstract class AppLocalizations {
   /// **'Nginx config changed but not fully applied: {error}'**
   String nginxNotFullyApplied(String error);
 
+  /// No description provided for @nginxStillUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlinked. {domain} keeps running because another project uses the same Nginx config.'**
+  String nginxStillUsed(String domain);
+
+  /// No description provided for @nginxConfKept.
+  ///
+  /// In en, this message translates to:
+  /// **'The config was not exactly what the app writes, so it was kept as {file} in the same folder.'**
+  String nginxConfKept(String file);
+
+  /// No description provided for @nginxPortsUnclear.
+  ///
+  /// In en, this message translates to:
+  /// **'The project has the new port, but it is unclear which one to replace in {file}, so that file was not changed. Edit it yourself and reload Nginx. New port: {ports}.'**
+  String nginxPortsUnclear(String file, String ports);
+
+  /// No description provided for @portMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'{place} still uses {ports}. Edit the project and save it to apply the project\'s ports.'**
+  String portMismatch(String place, String ports);
+
   /// No description provided for @nginxNotConfigured.
   ///
   /// In en, this message translates to:
@@ -2103,6 +2211,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Start Docker'**
   String get startDockerDesktop;
+
+  /// No description provided for @dockerStartDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Docker is running, but your user may not use it. Run this in a terminal, then log out and in again: {command}'**
+  String dockerStartDenied(String command);
+
+  /// No description provided for @dockerStartFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Docker could not be started: {error}'**
+  String dockerStartFailed(String error);
+
+  /// No description provided for @dockerStartNoAnswer.
+  ///
+  /// In en, this message translates to:
+  /// **'Docker was started but does not answer yet. Check again in a moment.'**
+  String get dockerStartNoAnswer;
+
+  /// No description provided for @envCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The check failed, so it is unknown what is installed'**
+  String get envCheckFailed;
 
   /// No description provided for @starting.
   ///
@@ -2866,6 +2998,78 @@ abstract class AppLocalizations {
   /// **'No PostgreSQL Docker container running'**
   String get noPostgresContainer;
 
+  /// No description provided for @dbHostNotSet.
+  ///
+  /// In en, this message translates to:
+  /// **'odoo.conf has no db_host, so Odoo looks for a PostgreSQL installed on this machine, not a Docker container. To use the container, set db_host = localhost.'**
+  String get dbHostNotSet;
+
+  /// No description provided for @dbOnOtherServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Port {port} leads to another PostgreSQL server than the Docker container, and it already has a database \"{name}\" with data. That one was not touched; the one in the container stays empty. Stop the other server (or SSH tunnel), or give the container another port.'**
+  String dbOnOtherServer(String name, int port);
+
+  /// No description provided for @dbOdooCannotOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'The database was not initialized, because Odoo\'s Python could not open it with the settings in odoo.conf: {error}. Check the user and password, and that no other PostgreSQL uses the same port.'**
+  String dbOdooCannotOpen(String error);
+
+  /// No description provided for @dbNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Use only letters without accents, digits, \"_\", \"-\" and \".\" in a database name (63 characters at most, not starting with \"-\" or \".\").'**
+  String get dbNameInvalid;
+
+  /// No description provided for @odooConfDbFixedByLaunchJson.
+  ///
+  /// In en, this message translates to:
+  /// **'odoo.conf was updated, but .vscode/launch.json sets the database (-d or --db-filter) and wins over it'**
+  String get odooConfDbFixedByLaunchJson;
+
+  /// No description provided for @noDatabases.
+  ///
+  /// In en, this message translates to:
+  /// **'This PostgreSQL server has no database yet'**
+  String get noDatabases;
+
+  /// No description provided for @noPostgresContainerOnPort.
+  ///
+  /// In en, this message translates to:
+  /// **'No running PostgreSQL Docker container on port {port}, the db_port of this project'**
+  String noPostgresContainerOnPort(int port);
+
+  /// No description provided for @dbHostRemote.
+  ///
+  /// In en, this message translates to:
+  /// **'The database server of this project is on {host}. The app can only manage databases in a Docker container on this machine.'**
+  String dbHostRemote(String host);
+
+  /// No description provided for @dbExistsNotEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Database \"{name}\" already holds data. Nothing was changed: initializing it again would overwrite settings and the admin password. Choose it with \"Select Database\", or enter another name.'**
+  String dbExistsNotEmpty(String name);
+
+  /// No description provided for @odooConfDbLineMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'odoo.conf was not changed: it has no db_name or dbfilter line'**
+  String get odooConfDbLineMissing;
+
+  /// No description provided for @odooConfDbOutsideProject.
+  ///
+  /// In en, this message translates to:
+  /// **'odoo.conf was not changed: the server uses one outside the project folder. Set db_name there by hand.'**
+  String get odooConfDbOutsideProject;
+
+  /// No description provided for @odooConfReadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot read the ports in odoo.conf: {error}'**
+  String odooConfReadFailed(String error);
+
   /// No description provided for @listDatabasesFailed.
   ///
   /// In en, this message translates to:
@@ -3256,6 +3460,54 @@ abstract class AppLocalizations {
   /// **'Delete {count} branch(es)'**
   String gitBranchDeleteCount(int count);
 
+  /// No description provided for @gitBranchStaleUnpushed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} commit(s) are on no remote: lost unless another branch has them'**
+  String gitBranchStaleUnpushed(int count);
+
+  /// No description provided for @gitBranchStaleUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check whether its commits are on a remote'**
+  String get gitBranchStaleUnknown;
+
+  /// No description provided for @gitBranchNoneStale.
+  ///
+  /// In en, this message translates to:
+  /// **'No stale branches: apart from the one checked out, every branch that follows a remote branch still has it.'**
+  String get gitBranchNoneStale;
+
+  /// No description provided for @gitBranchOnlyCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} commit(s) exist only on \"{branch}\". Deleting it here and on the remote loses them.'**
+  String gitBranchOnlyCopy(int count, String branch);
+
+  /// No description provided for @gitBranchPRUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check whether \"{branch}\" has an open pull request.'**
+  String gitBranchPRUnknown(String branch);
+
+  /// No description provided for @gitBranchCopiesUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check whether other branches have the commits of \"{branch}\", they may be lost: {reason}'**
+  String gitBranchCopiesUnknown(String branch, String reason);
+
+  /// No description provided for @gitBranchFetchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update from the remote, so what is shown about it may be out of date: {reason}'**
+  String gitBranchFetchFailed(String reason);
+
+  /// No description provided for @gitBranchShallow.
+  ///
+  /// In en, this message translates to:
+  /// **'Shallow clone: other branches of the remote are not listed.'**
+  String get gitBranchShallow;
+
   /// No description provided for @gitMergeInto.
   ///
   /// In en, this message translates to:
@@ -3460,6 +3712,18 @@ abstract class AppLocalizations {
   /// **'Select modules to publish'**
   String get publishModulesSelect;
 
+  /// No description provided for @publishModulesUnfinished.
+  ///
+  /// In en, this message translates to:
+  /// **'Unfinished: publish it again'**
+  String get publishModulesUnfinished;
+
+  /// No description provided for @publishModulesOtherRepo.
+  ///
+  /// In en, this message translates to:
+  /// **'this folder already is a git repository of its own'**
+  String get publishModulesOtherRepo;
+
   /// No description provided for @publishModulesPublish.
   ///
   /// In en, this message translates to:
@@ -3559,8 +3823,14 @@ abstract class AppLocalizations {
   /// No description provided for @discardUntrackedWarning.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, one{1 untracked file} other{{count} untracked files}} will be permanently deleted from disk.'**
+  /// **'{count, plural, one{1 new file} other{{count} new files}} will be permanently deleted from disk.'**
   String discardUntrackedWarning(int count);
+
+  /// No description provided for @discardFolderWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 new folder} other{{count} new folders}} will be permanently deleted with everything inside, except ignored files.'**
+  String discardFolderWarning(int count);
 
   /// No description provided for @errorPrefix.
   ///
@@ -3603,6 +3873,138 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No Git accounts configured. Add in Settings > Git.'**
   String get noGitAccountsConfigured;
+
+  /// No description provided for @entryMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'This item is no longer in the list, so the change was not saved. Another window may have removed it.'**
+  String get entryMissing;
+
+  /// No description provided for @entryConfigUnreadable.
+  ///
+  /// In en, this message translates to:
+  /// **'The app cannot read its config file, so the change was not saved.'**
+  String get entryConfigUnreadable;
+
+  /// No description provided for @nginxAlreadyLinked.
+  ///
+  /// In en, this message translates to:
+  /// **'Another window has already linked this item to the subdomain \"{subdomain}\", so nothing was changed.'**
+  String nginxAlreadyLinked(String subdomain);
+
+  /// No description provided for @folderTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'{path} already exists and is not empty, so nothing was changed.'**
+  String folderTaken(String path);
+
+  /// No description provided for @folderTakenUse.
+  ///
+  /// In en, this message translates to:
+  /// **'To use that folder, close this dialog and choose \"{action}\".'**
+  String folderTakenUse(String action);
+
+  /// No description provided for @folderTakenOtherName.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter another name or choose another folder.'**
+  String get folderTakenOtherName;
+
+  /// No description provided for @folderTakenPostgres.
+  ///
+  /// In en, this message translates to:
+  /// **'If it is a PostgreSQL project, start it with \"docker compose up -d\" in that folder. Otherwise choose another base directory.'**
+  String get folderTakenPostgres;
+
+  /// No description provided for @postgresStartFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The files were created in {path}, but the container did not start: {error}'**
+  String postgresStartFailed(String path, String error);
+
+  /// No description provided for @postgresStartRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Fix the cause, change the port if needed, then create again.'**
+  String get postgresStartRetry;
+
+  /// No description provided for @postgresActionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'PostgreSQL command failed: {error}'**
+  String postgresActionFailed(String error);
+
+  /// No description provided for @folderNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a folder name without / or \\.'**
+  String get folderNameInvalid;
+
+  /// No description provided for @folderKept.
+  ///
+  /// In en, this message translates to:
+  /// **'{path} was kept, because the app cannot tell whether the project was saved.'**
+  String folderKept(String path);
+
+  /// No description provided for @postgresDockerUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Docker did not answer, so nothing was created: {error}'**
+  String postgresDockerUnreachable(String error);
+
+  /// No description provided for @postgresContainerExists.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was created, because it would replace the existing container \"{name}\" (folder: {folder}). Start that container instead, or remove it first if you no longer need it.'**
+  String postgresContainerExists(String name, String folder);
+
+  /// No description provided for @venvNotDeletedNoVenv.
+  ///
+  /// In en, this message translates to:
+  /// **'Not deleted: {path} is not a virtual environment (it has no pyvenv.cfg).'**
+  String venvNotDeletedNoVenv(String path);
+
+  /// No description provided for @venvNotDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Not deleted: {path} also holds files that are not part of the virtual environment: {entries}'**
+  String venvNotDeleted(String path, String entries);
+
+  /// No description provided for @venvScanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan failed: {error}'**
+  String venvScanFailed(String error);
+
+  /// No description provided for @nginxFolderNotDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing was deleted and the settings were kept: {path} does not hold both nginx.conf and conf.d.'**
+  String nginxFolderNotDeleted(String path);
+
+  /// No description provided for @nginxLeftBehind.
+  ///
+  /// In en, this message translates to:
+  /// **'Nginx was already set up for {domain} and stays in place.'**
+  String nginxLeftBehind(String domain);
+
+  /// No description provided for @entryPathTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'This folder is already in the list, so nothing was changed.'**
+  String get entryPathTaken;
+
+  /// No description provided for @gitAccountNameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'Another account already has this name.'**
+  String get gitAccountNameTaken;
+
+  /// No description provided for @gitAccountMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'This account is no longer in the config file, so nothing was changed. Another window may have removed or renamed it.'**
+  String get gitAccountMissing;
 
   /// No description provided for @gitAccountsUnreadable.
   ///

@@ -7,6 +7,20 @@ import 'package:odoo_auto_config/services/postgres_service.dart';
 import 'package:odoo_auto_config/services/python_checker_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 
+/// Outcome of a change to the git accounts. Only [saved] changed the file.
+enum GitAccountResult {
+  saved,
+
+  /// Another account already has this name.
+  nameTaken,
+
+  /// The account is no longer in the file: another window removed or renamed it.
+  missing,
+
+  /// See [SettingsState.gitUnreadable].
+  unreadable,
+}
+
 class SettingsState {
   // Python
   final List<PythonInfo>? pythonResults;
@@ -32,7 +46,7 @@ class SettingsState {
   final bool gitLoaded;
 
   /// The config holds git accounts the app cannot read. They must not be
-  /// changed: a save writes the whole list and would drop them.
+  /// changed: a save would drop them.
   final bool gitUnreadable;
 
   const SettingsState({
@@ -154,18 +168,12 @@ class SettingsNotifier extends Notifier<SettingsState> {
     }
   }
 
-  Future<void> startDocker() async {
+  Future<DockerStart> startDocker() async {
     state = state.copyWith(startingDocker: true);
-    try {
-      await DockerInstallService.startDaemon();
-      // Wait for daemon to become ready (retry up to 30s)
-      for (var i = 0; i < 15; i++) {
-        await Future.delayed(const Duration(seconds: 2));
-        if (await DockerInstallService.isRunning()) break;
-      }
-    } catch (_) {}
+    final result = await DockerInstallService.start();
     state = state.copyWith(startingDocker: false);
     await scanEnvironment();
+    return result;
   }
 
   void addPythonResult(PythonInfo info) {
@@ -201,6 +209,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
             ?.map((e) => Map<String, dynamic>.from(e as Map))
             .toList() ??
         [];
+    _rememberSharedGitNames(accounts);
     final defaultName = (settings['defaultGitAccount'] ?? '').toString();
     state = state.copyWith(
       gitAccounts: accounts,
@@ -213,86 +222,128 @@ class SettingsNotifier extends Notifier<SettingsState> {
   static bool _areGitAccounts(Object? saved) =>
       saved == null || saved is List && saved.every((e) => e is Map);
 
-  Future<void> _saveGitAccounts() async {
-    final accounts = state.gitAccounts;
-    final defaultAccount = state.defaultGitAccount ?? '';
+  static String gitAccountName(Map<String, dynamic> account) =>
+      (account['name'] ?? '').toString();
+
+  /// Runs [change] on the accounts and the default name as they are in the file,
+  /// which another window may have changed since the last load. It returns the
+  /// new default name, or throws a [GitAccountResult] to leave the file alone.
+  Future<GitAccountResult> _changeGitAccounts(
+      String Function(List<Map<String, dynamic>> accounts, String defaultName)
+          change) async {
+    var result = GitAccountResult.saved;
     try {
       await StorageService.updateSettings((settings) {
-        // Checked on the file itself: it may have been edited since the load.
-        if (!_areGitAccounts(settings['gitAccounts'])) {
-          throw const FormatException('"gitAccounts" is not a list of accounts');
-        }
+        final saved = settings['gitAccounts'];
+        if (!_areGitAccounts(saved)) throw GitAccountResult.unreadable;
+        final accounts = [
+          for (final account in saved as List? ?? [])
+            Map<String, dynamic>.from(account as Map),
+        ];
+        settings['defaultGitAccount'] = change(
+            accounts, (settings['defaultGitAccount'] ?? '').toString());
         settings['gitAccounts'] = accounts;
-        settings['defaultGitAccount'] = defaultAccount;
       });
-    } on FormatException {
-      await reloadGitAccounts(); // nothing was saved: show the error instead
+    } on GitAccountResult catch (refused) {
+      result = refused;
     }
+    await reloadGitAccounts();
+    return result;
   }
 
-  void addGitAccount(Map<String, dynamic> account) {
-    // The tab disables the button, but its dialog may already be open.
-    if (state.gitUnreadable) return;
-    final accounts = [...state.gitAccounts, account];
-    state = state.copyWith(
-      gitAccounts: accounts,
-      defaultGitAccount: accounts.length == 1
-          ? () => account['name'] as String?
-          : null,
-    );
-    _saveGitAccounts();
+  /// Names that two accounts had in any list loaded so far; older versions
+  /// allowed that. Kept after one of the two is gone: a row or dialog that is
+  /// still open may be about that one.
+  final _sharedGitNames = <String>{};
+
+  void _rememberSharedGitNames(List<Map<String, dynamic>> accounts) {
+    final seen = <String>{};
+    _sharedGitNames.addAll(
+        accounts.map(gitAccountName).where((name) => !seen.add(name)));
   }
 
-  void editGitAccount(int index, Map<String, dynamic> account) {
-    if (state.gitUnreadable) return;
-    final oldName = state.gitAccounts[index]['name'];
-    final accounts = [...state.gitAccounts];
-    accounts[index] = account;
-    state = state.copyWith(
-      gitAccounts: accounts,
-      defaultGitAccount: state.defaultGitAccount == oldName
-          ? () => account['name'] as String?
-          : null,
-    );
-    _saveGitAccounts();
+  /// Where [shown], an account as the screen shows it, is in [accounts]. It may
+  /// have changed since, so its name is enough, unless two accounts shared that
+  /// name: a guess could cost the other one its token.
+  int _indexOfGitAccount(
+      List<Map<String, dynamic>> accounts, Map<String, dynamic> shown) {
+    _rememberSharedGitNames(accounts);
+    var index = accounts.indexWhere((a) => mapEquals(a, shown));
+    final name = gitAccountName(shown);
+    if (index < 0 && !_sharedGitNames.contains(name)) {
+      index = accounts.indexWhere((a) => gitAccountName(a) == name);
+    }
+    if (index < 0) throw GitAccountResult.missing;
+    return index;
   }
 
-  void deleteGitAccount(int index) {
-    final name = state.gitAccounts[index]['name'];
-    final accounts = [...state.gitAccounts]..removeAt(index);
-    state = state.copyWith(
-      gitAccounts: accounts,
-      defaultGitAccount: state.defaultGitAccount == name
-          ? () => accounts.isNotEmpty
-              ? accounts.first['name'] as String?
-              : null
-          : null,
-    );
-    _saveGitAccounts();
-  }
+  /// Whether the default must move: [name] was the default and no account in
+  /// [accounts] has that name any more.
+  static bool _defaultIsGone(List<Map<String, dynamic>> accounts,
+          String defaultName, String name) =>
+      defaultName == name && !accounts.any((a) => gitAccountName(a) == name);
 
-  void setDefaultGitAccount(String name) {
-    state = state.copyWith(defaultGitAccount: () => name);
-    _saveGitAccounts();
-  }
+  Future<GitAccountResult> addGitAccount(Map<String, dynamic> account) =>
+      _changeGitAccounts((accounts, defaultName) {
+        final name = gitAccountName(account);
+        if (accounts.any((a) => gitAccountName(a) == name)) {
+          throw GitAccountResult.nameTaken;
+        }
+        accounts.add(account);
+        return accounts.length == 1 ? name : defaultName;
+      });
+
+  /// Saves only what differs between [shown] and [edited].
+  Future<GitAccountResult> editGitAccount(
+          Map<String, dynamic> shown, Map<String, dynamic> edited) =>
+      _changeGitAccounts((accounts, defaultName) {
+        final index = _indexOfGitAccount(accounts, shown);
+        final oldName = gitAccountName(shown);
+        final newName = gitAccountName(edited);
+        if (newName != oldName &&
+            accounts.any((a) => gitAccountName(a) == newName)) {
+          throw GitAccountResult.nameTaken;
+        }
+        accounts[index].addAll({
+          for (final MapEntry(:key, :value) in edited.entries)
+            if (value != (shown[key] ?? '').toString()) key: value,
+        });
+        return _defaultIsGone(accounts, defaultName, oldName)
+            ? newName
+            : defaultName;
+      });
+
+  Future<GitAccountResult> deleteGitAccount(Map<String, dynamic> shown) =>
+      _changeGitAccounts((accounts, defaultName) {
+        accounts.removeAt(_indexOfGitAccount(accounts, shown));
+        if (!_defaultIsGone(accounts, defaultName, gitAccountName(shown))) {
+          return defaultName;
+        }
+        return accounts.isEmpty ? '' : gitAccountName(accounts.first);
+      });
+
+  Future<GitAccountResult> setDefaultGitAccount(String name) =>
+      _changeGitAccounts((accounts, _) {
+        if (!accounts.any((a) => gitAccountName(a) == name)) {
+          throw GitAccountResult.missing;
+        }
+        return name;
+      });
 
   // ── PostgreSQL actions ──
 
-  Future<void> pgContainerAction(
-      String container, Future<bool> Function(String) action) async {
-    if (state.pgActionLoading) return;
+  /// Runs [action], which returns why it failed, and rescans the servers.
+  /// Returns that reason, null when it worked.
+  Future<String?> pgAction(Future<String?> Function() action) async {
+    if (state.pgActionLoading) return null;
     state = state.copyWith(pgActionLoading: true);
-    await action(container);
-    await scanPgServers();
-    state = state.copyWith(pgActionLoading: false);
-  }
-
-  Future<void> pgLocalStartAction() async {
-    if (state.pgActionLoading) return;
-    state = state.copyWith(pgActionLoading: true);
-    await PostgresService.startLocalService();
-    await scanPgServers();
-    state = state.copyWith(pgActionLoading: false);
+    try {
+      final problem = await action();
+      await scanPgServers();
+      return problem;
+    } finally {
+      state = state.copyWith(pgActionLoading: false);
+    }
   }
 }
 

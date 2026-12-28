@@ -1,8 +1,24 @@
-import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:odoo_auto_config/models/command_result.dart';
 import 'command_runner.dart';
+import 'installer.dart';
 import 'platform_service.dart';
 import 'storage_service.dart';
+
+enum DockerStartResult {
+  running,
+
+  /// It runs, but this user may not use it (Linux).
+  denied,
+  failed,
+
+  /// Started, but it did not answer in time.
+  noAnswer,
+}
+
+/// [detail]: what the system said when it [DockerStartResult.failed].
+typedef DockerStart = ({DockerStartResult result, String detail});
 
 class DockerInstallService {
   /// Check if Docker is installed
@@ -19,14 +35,7 @@ class DockerInstallService {
 
   /// Check if Docker daemon is running
   static Future<bool> isRunning() async {
-    try {
-      final docker = await PlatformService.dockerPath;
-      final result =
-          await Process.run(docker, ['info'], runInShell: true);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
+    return (await _state())?.result == DockerStartResult.running;
   }
 
   /// Get Docker version string
@@ -55,30 +64,82 @@ class DockerInstallService {
     return null;
   }
 
-  /// Start Docker daemon (cross-platform)
+  @visibleForTesting
+  static Duration pollInterval = const Duration(seconds: 2);
+
+  /// Starts Docker and waits up to 30 s until it answers.
+  static Future<DockerStart> start() async {
+    try {
+      final before = await _state();
+      if (before?.result == DockerStartResult.running) return before!;
+      // Docker Desktop needs no group: `denied` is about the system service,
+      // which answers as long as Docker Desktop does not run.
+      final desktop = PlatformService.isLinux &&
+          (await CommandRunner.run(
+                  'systemctl', ['--user', 'start', 'docker-desktop']))
+              .isSuccess;
+      if (!desktop) {
+        if (before != null) return before;
+        final error = await _startDaemon();
+        if (error != null) {
+          return (result: DockerStartResult.failed, detail: error);
+        }
+      }
+      DockerStart? now;
+      for (var i = 0; i < 15; i++) {
+        await Future.delayed(pollInterval);
+        now = await _state();
+        if (now?.result == DockerStartResult.running) return now!;
+        if (now != null && !desktop) return now;
+      }
+      return now ?? (result: DockerStartResult.noAnswer, detail: '');
+    } catch (e) {
+      return (result: DockerStartResult.failed, detail: '$e');
+    }
+  }
+
+  /// Null when Docker does not run.
+  static Future<DockerStart?> _state() async {
+    final result =
+        await CommandRunner.run(await PlatformService.dockerPath, ['info']);
+    if (result.isSuccess) {
+      return (result: DockerStartResult.running, detail: '');
+    }
+    // The service runs, but only root and the group `docker` may use it.
+    if (PlatformService.isLinux &&
+        result.stderr.contains('permission denied')) {
+      return (result: DockerStartResult.denied, detail: '');
+    }
+    return null;
+  }
+
+  /// Returns null, or why it failed.
   /// Trên macOS: đọc `dockerRuntime` từ settings để ưu tiên OrbStack hoặc Docker Desktop
-  static Future<void> startDaemon() async {
+  static Future<String?> _startDaemon() async {
+    final CommandResult result;
     if (PlatformService.isWindows) {
-      await Process.run(
+      result = await CommandRunner.run(
         'powershell',
         ['-Command', 'Start-Process',
          r'"C:\Program Files\Docker\Docker\Docker Desktop.exe"'],
-        runInShell: true,
       );
     } else if (PlatformService.isMacOS) {
       final settings = await StorageService.loadSettings();
       final runtime = (settings['dockerRuntime'] ?? 'orbstack').toString();
       final primary = runtime == 'docker' ? 'Docker' : 'OrbStack';
       final fallback = runtime == 'docker' ? 'OrbStack' : 'Docker';
-      final result = await Process.run('open', ['-a', primary],
-          runInShell: true);
-      if (result.exitCode != 0) {
-        await Process.run('open', ['-a', fallback], runInShell: true);
-      }
+      final first = await CommandRunner.run('open', ['-a', primary]);
+      result = first.isSuccess
+          ? first
+          : await CommandRunner.run('open', ['-a', fallback]);
     } else {
-      await Process.run('systemctl', ['--user', 'start', 'docker-desktop'],
-          runInShell: true);
+      result =
+          await CommandRunner.run('pkexec', ['systemctl', 'start', 'docker']);
     }
+    if (result.isSuccess) return null;
+    return result.stderr.isEmpty
+        ? 'exit code ${result.exitCode}'
+        : result.stderr;
   }
 
   /// Install command for current platform
@@ -146,57 +207,25 @@ class DockerInstallService {
   /// Install WSL on Windows (requires elevation via UAC)
   static Future<int> _installWsl(void Function(String line) onOutput) async {
     onOutput('[+] WSL not found. Installing WSL...');
-    onOutput('[+] Running: wsl --install --no-distribution (Administrator)');
-    onOutput('');
-
-    try {
-      // Use PowerShell Start-Process -Verb RunAs to elevate
-      final process = await Process.start(
-        'powershell',
-        [
+    // Use PowerShell Start-Process -Verb RunAs to elevate
+    final exitCode = await runInstaller(
+      (
+        executable: 'powershell',
+        args: [
           '-Command',
           'Start-Process wsl -ArgumentList "--install","--no-distribution" -Verb RunAs -Wait',
         ],
-        runInShell: true,
-      );
-
-      final stdoutDone = process.stdout
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          onOutput(cleaned);
-        }
-      }).asFuture();
-
-      final stderrDone = process.stderr
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          onOutput('[WARN] $cleaned');
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
-
-      if (exitCode == 0) {
-        onOutput('');
-        onOutput('[+] WSL installed successfully!');
-        onOutput('');
-        onOutput('[WARN] Please RESTART your computer, then come back to install Docker.');
-      } else {
-        onOutput('');
-        onOutput('[ERROR] WSL installation failed with exit code $exitCode');
-      }
-      return exitCode;
-    } catch (e) {
-      onOutput('[ERROR] $e');
-      return -1;
+        description: 'wsl --install --no-distribution (Administrator)',
+      ),
+      onOutput,
+      done: 'WSL installed successfully!',
+      failed: 'WSL installation failed',
+    );
+    if (exitCode == 0) {
+      onOutput('');
+      onOutput('[WARN] Please RESTART your computer, then come back to install Docker.');
     }
+    return exitCode;
   }
 
   /// Install Docker with real-time output
@@ -212,60 +241,13 @@ class DockerInstallService {
       }
     }
 
-    final cmd = installCommand(macOsDocker: macOsDocker);
-    onOutput('[+] Running: ${cmd.description}');
-    onOutput('');
-
-    try {
-      final process = await Process.start(
-        cmd.executable,
-        cmd.args,
-        runInShell: true,
-      );
-
-      String lastLine = '';
-      final stdoutDone = process.stdout
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder && lastLine == cleaned) continue;
-          lastLine = cleaned;
-          onOutput(cleaned);
-        }
-      }).asFuture();
-
-      final stderrDone = process.stderr
-          .transform(utf8.decoder)
-          .listen((data) {
-        for (final line in data.split('\n')) {
-          final cleaned = CommandRunner.cleanLine(line);
-          if (cleaned == null) continue;
-          if (cleaned == CommandRunner.spinnerPlaceholder && lastLine == cleaned) continue;
-          lastLine = cleaned;
-          onOutput('[WARN] $cleaned');
-        }
-      }).asFuture();
-
-      await Future.wait([stdoutDone, stderrDone]);
-      final exitCode = await process.exitCode;
-
-      if (exitCode == 0) {
-        onOutput('');
-        onOutput('[+] Docker installed successfully!');
-        if (PlatformService.isMacOS || PlatformService.isWindows) {
-          onOutput('[+] Please open Docker Desktop to start the daemon.');
-        }
-      } else {
-        onOutput('');
-        onOutput('[ERROR] Installation failed with exit code $exitCode');
-      }
-
-      return exitCode;
-    } catch (e) {
-      onOutput('[ERROR] $e');
-      return -1;
+    final exitCode = await runInstaller(
+        installCommand(macOsDocker: macOsDocker), onOutput,
+        done: 'Docker installed successfully!');
+    if (exitCode == 0 &&
+        (PlatformService.isMacOS || PlatformService.isWindows)) {
+      onOutput('[+] Please open Docker Desktop to start the daemon.');
     }
+    return exitCode;
   }
 }

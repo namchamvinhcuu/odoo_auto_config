@@ -1,4 +1,6 @@
 class PostgresTemplates {
+  static const containerName = 'postgres_db';
+
   static String dockerCompose() {
     return r'''services:
   postgres_db:
@@ -18,17 +20,22 @@ class PostgresTemplates {
 ''';
   }
 
+  /// Double quotes: inside single quotes Compose cannot read a value that ends
+  /// with a backslash.
+  static String _quoted(String value) =>
+      '"${value.replaceAllMapped(RegExp(r'[\\"$]'), (m) => '\\${m[0]}')}"';
+
   static String envFile({
     required String user,
     required String password,
     required int hostPort,
   }) {
     return '''IMAGE=postgres:16-alpine
-CONTAINER_NAME=postgres_db
+CONTAINER_NAME=$containerName
 
 POSTGRES_DB=postgres
-POSTGRES_USER=$user
-POSTGRES_PASSWORD=$password
+POSTGRES_USER=${_quoted(user)}
+POSTGRES_PASSWORD=${_quoted(password)}
 PORT=$hostPort:5432
 ''';
   }

@@ -74,6 +74,89 @@ void main() {
     });
   });
 
+  group('OdooLaunchConfigService.resolve — chọn cấu hình (Fix C15)', () {
+    const odoo = {
+      'python': r'${workspaceFolder}/venv/bin/python',
+      'program': r'${workspaceFolder}/odoo/odoo-bin',
+      'args': ['-c', r'${workspaceFolder}/dev.conf'],
+    };
+    const currentFile = {
+      'python': '/old/python',
+      'program': r'${file}',
+      'args': ['--other'],
+    };
+
+    for (final (name, configurations, python, program, args) in [
+      (
+        'cấu hình Odoo đứng sau cấu hình khác',
+        [currentFile, odoo],
+        'venv/bin/python',
+        'odoo/odoo-bin',
+        ['-c', 'dev.conf'],
+      ),
+      (
+        'hai cấu hình Odoo → lấy cái đầu',
+        [
+          odoo,
+          {...odoo, 'python': '/second/python'},
+        ],
+        'venv/bin/python',
+        'odoo/odoo-bin',
+        ['-c', 'dev.conf'],
+      ),
+      (
+        'không có cấu hình Odoo → lấy cái đầu',
+        [
+          currentFile,
+          {'program': 'x.py'},
+        ],
+        '/old/python',
+        r'${file}',
+        ['--other'],
+      ),
+    ]) {
+      test(name, () async {
+        await writeFile('.vscode/launch.json',
+            jsonEncode({'configurations': configurations}));
+
+        final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+        // `join` giữ nguyên path tuyệt đối.
+        expect(config.python, p.join(tempDir.path, python));
+        expect(config.odooBin,
+            program == r'${file}' ? program : p.join(tempDir.path, program));
+        expect(config.args, [
+          args.first,
+          for (final conf in args.skip(1)) p.join(tempDir.path, conf),
+        ]);
+      });
+    }
+  });
+
+  // Path tuyệt đối và `${workspaceFolder}` đã có ở các nhóm trên.
+  group('OdooLaunchConfigService.resolve — python tương đối', () {
+    for (final (python, inProject) in [
+      ('venv/bin/python', true),
+      (r'venv\Scripts\python.exe', true),
+      ('python3', false),
+    ]) {
+      test('$python → ${inProject ? 'trong project' : 'giữ nguyên'}', () async {
+        await writeFile(
+            '.vscode/launch.json',
+            jsonEncode({
+              'configurations': [
+                {'python': python},
+              ],
+            }));
+
+        final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+        expect(config.python,
+            inProject ? p.join(tempDir.path, python) : python);
+      });
+    }
+  });
+
   group('OdooLaunchConfigService.resolve — fallback không có launch.json', () {
     test('synthesize command từ odoo/odoo-bin + venv/bin/python + odoo.conf',
         () async {
@@ -357,30 +440,65 @@ void main() {
       expect(config.httpPort, 8099);
     });
 
-    test('httpPort null khi không có ở conf lẫn args', () async {
-      // Arrange: launch.json trỏ conf nhưng conf KHÔNG có dòng http_port.
-      const launchJson = '''
-{
-  "version": "0.2.0",
-  "configurations": [
-    {
-      "name": "Odoo",
-      "type": "python",
-      "python": "/opt/venv/bin/python",
-      "program": "\${workspaceFolder}/odoo/odoo-bin",
-      "args": ["-c", "\${workspaceFolder}/odoo.conf", "--dev", "xml"]
-    }
-  ]
-}
-''';
-      await writeFile('.vscode/launch.json', launchJson);
-      await writeFile('odoo.conf', '[options]\ndb_host = localhost\n');
+    // Conf đọc được mà không nêu cổng thì Odoo dùng 8069, `xmlrpc_port` là tên cũ và
+    // tên khóa không phân biệt hoa thường.
+    for (final (name, lines, port) in [
+      ('không có http_port', 'db_host = localhost', 8069),
+      ('http_port bị comment', '; http_port = 9000\n# http_port = 9001', 8069),
+      ('xmlrpc_port', 'xmlrpc_port = 8070', 8070),
+      ('HTTP_PORT', 'HTTP_PORT = 8071', 8071),
+      ('http_port bỏ trống, dòng sau bắt đầu bằng số', 'http_port =\n9002 = x', 8069),
+      // Hai tên là một tùy chọn: Odoo lấy dòng cuối.
+      ('xmlrpc_port rồi http_port', 'xmlrpc_port = 8069\nhttp_port = 8070', 8070),
+      ('http_port rồi xmlrpc_port', 'http_port = 8070\nxmlrpc_port = 8071', 8071),
+    ]) {
+      test('conf có $name → $port', () async {
+        await writeFile('odoo.conf', '[options]\n$lines\n');
 
-      // Act
+        final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+        expect(config.httpPort, port);
+      });
+    }
+
+    // Khi đó `~/.odoorc` có thể nêu cổng khác, nên không đoán 8069.
+    test('không có conf → httpPort null', () async {
       final config = await OdooLaunchConfigService.resolve(tempDir.path);
 
-      // Assert
+      expect(config.confPath, isNull);
       expect(config.httpPort, isNull);
+    });
+
+    test('conf không đọc được → httpPort null, không throw', () async {
+      final conf = await writeFile('odoo.conf', '');
+      // Không phải UTF-8: đọc lỗi trên mọi hệ điều hành, không cần chmod.
+      await conf.writeAsBytes([0xff, 0xfe, 0xe9]);
+
+      final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+      expect(config.confPath, conf.path);
+      expect(config.httpPort, isNull);
+    });
+
+    test('conf mà -c nêu không tồn tại → httpPort null, không throw', () async {
+      await writeFile('.vscode/launch.json',
+          '{"configurations": [{"args": ["-c", "missing.conf"]}]}');
+
+      final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+      expect(config.confPath, p.join(tempDir.path, 'missing.conf'));
+      expect(config.httpPort, isNull);
+    });
+
+    test('arg --http-port thắng cổng mặc định của conf không nêu cổng',
+        () async {
+      await writeFile('.vscode/launch.json',
+          '{"configurations": [{"args": ["-c", "odoo.conf", "--http-port=8099"]}]}');
+      await writeFile('odoo.conf', '[options]\ndb_host = localhost\n');
+
+      final config = await OdooLaunchConfigService.resolve(tempDir.path);
+
+      expect(config.httpPort, 8099);
     });
 
     test('arg --http-port thắng http_port trong conf', () async {

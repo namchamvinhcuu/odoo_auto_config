@@ -94,6 +94,11 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String configSaveFailed(String error) {
+    return 'Thay đổi vừa rồi chưa được lưu vào file cấu hình, dù app có thể vẫn đang hiện nó. Hãy xử lý nguyên nhân rồi thực hiện lại thay đổi. $error';
+  }
+
+  @override
   String get userManual => 'Hướng dẫn sử dụng';
 
   @override
@@ -103,6 +108,23 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get updateInstallFailed =>
       'Cài đặt bản cập nhật thất bại. Vui lòng thử lại.';
+
+  @override
+  String get updateCheckFailed =>
+      'Không kiểm tra được bản cập nhật. Hãy kiểm tra mạng rồi thử lại.';
+
+  @override
+  String updateConfirm(String version) {
+    return 'App sẽ tải bản $version. Sau đó mọi cửa sổ của app sẽ đóng, các server Odoo chạy từ app sẽ dừng, rồi app tự mở lại. Hãy chờ xong hoặc hủy việc đang chạy (cài đặt, restore database) ở mọi cửa sổ trước.';
+  }
+
+  @override
+  String updateConfirmPortable(String version) {
+    return 'App sẽ tải bản $version. Sau đó mọi cửa sổ của app sẽ đóng và các server Odoo chạy từ app sẽ dừng. Hãy đợi vài giây rồi tự mở lại app. Hãy chờ xong hoặc hủy việc đang chạy (cài đặt, restore database) ở mọi cửa sổ trước.';
+  }
+
+  @override
+  String get updateOpenReleasePage => 'Mở trang tải';
 
   @override
   String get install => 'Cài đặt';
@@ -255,7 +277,16 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get gitPullRebaseRefused =>
-      'Repo này đang có rebase hoặc merge dở. Hãy hoàn tất hoặc huỷ nó trong terminal trước.';
+      'Repo này đang có rebase, merge, cherry-pick hoặc revert dở. Hãy hoàn tất hoặc huỷ nó trong terminal trước.';
+
+  @override
+  String gitHeadOtherBranch(String actual, String expected) {
+    return 'Chưa làm gì cả: repo này đang ở nhánh \"$actual\", không phải \"$expected\". Có thể nhánh đã được chuyển ở ngoài app. Hãy kiểm tra lại nhánh rồi thử lại.';
+  }
+
+  @override
+  String get gitHeadDetached =>
+      'Chưa làm gì cả: repo này không ở nhánh nào (detached HEAD). Hãy chuyển sang một nhánh trước.';
 
   @override
   String get gitSelectivePull => 'Pull chọn lọc';
@@ -303,8 +334,43 @@ class AppLocalizationsVi extends AppLocalizations {
   String get gitCommitDone => 'Commit thành công!';
 
   @override
+  String gitCommitAlreadyDone(String name) {
+    return '$name: đã xong trong cửa sổ này. Muốn commit thay đổi mới hơn, hãy mở lại hộp thoại này.';
+  }
+
+  @override
   String gitCommitFailed(int code) {
     return 'Commit thất bại với mã thoát $code';
+  }
+
+  @override
+  String gitCommitConflicts(String files) {
+    return 'Chưa commit gì, các file này còn xung đột: $files. Hãy xử lý xung đột rồi tick chọn, hoặc chạy git add cho chúng trong terminal.';
+  }
+
+  @override
+  String gitCommitPartialMerge(String files) {
+    return 'Chưa commit gì: đang merge dở, chỉ commit được toàn bộ. File đã stage nhưng chưa tick: $files. Hãy tick cả chúng, hoặc bỏ stage.';
+  }
+
+  @override
+  String gitCommitBlocked(String files) {
+    return 'Chưa commit gì: phải commit cả phần xóa này vì đã có thứ mới chiếm chỗ: $files. Hãy tick thêm chúng.';
+  }
+
+  @override
+  String gitCommitLeftOut(String files) {
+    return 'Không nằm trong commit này: $files';
+  }
+
+  @override
+  String gitCommitOutdated(String files) {
+    return 'Chưa commit gì, các file này đã thay đổi từ lúc đọc danh sách: $files. Hãy tải lại danh sách.';
+  }
+
+  @override
+  String gitCommitNestedRepo(String path) {
+    return 'Bỏ qua $path vì bên trong có một git repo khác.';
   }
 
   @override
@@ -1095,6 +1161,26 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String nginxStillUsed(String domain) {
+    return 'Đã bỏ liên kết. $domain vẫn chạy vì project khác đang dùng chung cấu hình Nginx này.';
+  }
+
+  @override
+  String nginxConfKept(String file) {
+    return 'File cấu hình không giống hẳn bản app tạo ra, nên được giữ lại với tên $file trong cùng thư mục.';
+  }
+
+  @override
+  String nginxPortsUnclear(String file, String ports) {
+    return 'Project đã dùng port mới, nhưng không rõ phải thay port nào trong $file nên file này chưa được sửa. Hãy tự sửa file rồi reload Nginx. Port mới: $ports.';
+  }
+
+  @override
+  String portMismatch(String place, String ports) {
+    return '$place vẫn dùng $ports. Hãy sửa project rồi bấm Lưu để áp dụng port của project.';
+  }
+
+  @override
   String get nginxNotConfigured => 'Cấu hình Nginx trong Cài đặt trước';
 
   @override
@@ -1133,6 +1219,24 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get startDockerDesktop => 'Khởi động Docker';
+
+  @override
+  String dockerStartDenied(String command) {
+    return 'Docker đang chạy, nhưng tài khoản của bạn chưa được phép dùng. Chạy lệnh này trong terminal, rồi đăng xuất và đăng nhập lại: $command';
+  }
+
+  @override
+  String dockerStartFailed(String error) {
+    return 'Không khởi động được Docker: $error';
+  }
+
+  @override
+  String get dockerStartNoAnswer =>
+      'Đã khởi động Docker nhưng chưa thấy phản hồi. Hãy kiểm tra lại sau ít phút.';
+
+  @override
+  String get envCheckFailed =>
+      'Kiểm tra bị lỗi nên chưa biết máy đã cài những gì';
 
   @override
   String get starting => 'Đang khởi động...';
@@ -1576,6 +1680,59 @@ class AppLocalizationsVi extends AppLocalizations {
       'Không có PostgreSQL Docker container đang chạy';
 
   @override
+  String get dbHostNotSet =>
+      'odoo.conf không có db_host nên Odoo sẽ tìm PostgreSQL cài trực tiếp trên máy, không phải Docker container. Muốn dùng container, hãy đặt db_host = localhost.';
+
+  @override
+  String dbOnOtherServer(String name, int port) {
+    return 'Port $port dẫn tới một PostgreSQL khác, không phải Docker container, và ở đó đã có database \"$name\" chứa dữ liệu. Database đó không bị thay đổi; database trong container vẫn trống. Hãy dừng server kia (hoặc SSH tunnel), hoặc đổi port của container.';
+  }
+
+  @override
+  String dbOdooCannotOpen(String error) {
+    return 'Chưa khởi tạo database vì Python của Odoo không mở được nó bằng cấu hình trong odoo.conf: $error. Hãy kiểm tra user, mật khẩu, và xem có PostgreSQL nào khác dùng cùng port không.';
+  }
+
+  @override
+  String get dbNameInvalid =>
+      'Tên database chỉ được dùng chữ không dấu, chữ số, \"_\", \"-\" và \".\" (tối đa 63 ký tự, không bắt đầu bằng \"-\" hoặc \".\").';
+
+  @override
+  String get odooConfDbFixedByLaunchJson =>
+      'Đã cập nhật odoo.conf, nhưng .vscode/launch.json đang đặt sẵn database (-d hoặc --db-filter) và được ưu tiên hơn';
+
+  @override
+  String get noDatabases => 'Máy chủ PostgreSQL này chưa có database nào';
+
+  @override
+  String noPostgresContainerOnPort(int port) {
+    return 'Không có PostgreSQL Docker container nào đang chạy ở port $port, là db_port của project này';
+  }
+
+  @override
+  String dbHostRemote(String host) {
+    return 'Database của project này nằm trên máy chủ $host. App chỉ quản lý được database trong Docker container trên máy này.';
+  }
+
+  @override
+  String dbExistsNotEmpty(String name) {
+    return 'Database \"$name\" đã có dữ liệu. Chưa thay đổi gì: khởi tạo lại sẽ ghi đè cấu hình và mật khẩu admin. Hãy chọn nó bằng \"Chọn Database\", hoặc nhập tên khác.';
+  }
+
+  @override
+  String get odooConfDbLineMissing =>
+      'Chưa đổi odoo.conf: file không có dòng db_name hoặc dbfilter';
+
+  @override
+  String get odooConfDbOutsideProject =>
+      'Chưa đổi odoo.conf: server dùng file nằm ngoài thư mục project. Hãy tự sửa db_name trong file đó.';
+
+  @override
+  String odooConfReadFailed(String error) {
+    return 'Không đọc được port trong odoo.conf: $error';
+  }
+
+  @override
   String listDatabasesFailed(String error) {
     return 'Không đọc được danh sách database: $error';
   }
@@ -1806,6 +1963,43 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String gitBranchStaleUnpushed(int count) {
+    return '$count commit chưa có trên remote nào: xóa là mất, trừ khi nhánh khác có giữ';
+  }
+
+  @override
+  String get gitBranchStaleUnknown =>
+      'Không kiểm tra được commit của nhánh này đã có trên remote chưa';
+
+  @override
+  String get gitBranchNoneStale =>
+      'Không có nhánh cũ nào: trừ nhánh đang checkout, mọi nhánh đang theo một nhánh remote thì nhánh remote đó vẫn còn.';
+
+  @override
+  String gitBranchOnlyCopy(int count, String branch) {
+    return '$count commit chỉ có trên \"$branch\". Xóa cả ở máy này lẫn trên remote là mất hẳn.';
+  }
+
+  @override
+  String gitBranchPRUnknown(String branch) {
+    return 'Không kiểm tra được \"$branch\" có pull request đang mở hay không.';
+  }
+
+  @override
+  String gitBranchCopiesUnknown(String branch, String reason) {
+    return 'Không kiểm tra được nhánh khác có giữ các commit của \"$branch\" hay không, có thể mất: $reason';
+  }
+
+  @override
+  String gitBranchFetchFailed(String reason) {
+    return 'Không cập nhật được từ remote nên thông tin về remote đang hiện có thể đã cũ: $reason';
+  }
+
+  @override
+  String get gitBranchShallow =>
+      'Shallow clone: không liệt kê các nhánh khác của remote.';
+
+  @override
   String gitMergeInto(String source, String target) {
     return 'Merge $source into $target';
   }
@@ -1929,6 +2123,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get publishModulesSelect => 'Chọn module để publish';
 
   @override
+  String get publishModulesUnfinished => 'Chưa xong: hãy publish lại';
+
+  @override
+  String get publishModulesOtherRepo => 'thư mục này đã là một git repo riêng';
+
+  @override
   String get publishModulesPublish => 'Publish';
 
   @override
@@ -1986,7 +2186,12 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String discardUntrackedWarning(int count) {
-    return '$count file untracked sẽ bị xóa vĩnh viễn khỏi ổ đĩa.';
+    return '$count file mới sẽ bị xóa vĩnh viễn khỏi ổ đĩa.';
+  }
+
+  @override
+  String discardFolderWarning(int count) {
+    return '$count thư mục mới sẽ bị xóa vĩnh viễn cùng mọi thứ bên trong, trừ các file bị git bỏ qua (ignored).';
   }
 
   @override
@@ -2014,6 +2219,105 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get noGitAccountsConfigured =>
       'Chưa cấu hình tài khoản Git. Thêm tại Settings > Git.';
+
+  @override
+  String get entryMissing =>
+      'Mục này không còn trong danh sách nên thay đổi chưa được lưu. Có thể một cửa sổ khác đã gỡ nó.';
+
+  @override
+  String get entryConfigUnreadable =>
+      'App không đọc được file cấu hình nên thay đổi chưa được lưu.';
+
+  @override
+  String nginxAlreadyLinked(String subdomain) {
+    return 'Một cửa sổ khác đã liên kết mục này với subdomain \"$subdomain\" nên không có gì thay đổi.';
+  }
+
+  @override
+  String folderTaken(String path) {
+    return '$path đã tồn tại và không trống nên không có gì thay đổi.';
+  }
+
+  @override
+  String folderTakenUse(String action) {
+    return 'Để dùng thư mục đó, hãy đóng hộp thoại này và chọn \"$action\".';
+  }
+
+  @override
+  String get folderTakenOtherName =>
+      'Hãy nhập tên khác hoặc chọn thư mục khác.';
+
+  @override
+  String get folderTakenPostgres =>
+      'Nếu đó là project PostgreSQL, hãy khởi động bằng lệnh \"docker compose up -d\" trong thư mục đó. Nếu không, hãy chọn thư mục gốc khác.';
+
+  @override
+  String postgresStartFailed(String path, String error) {
+    return 'Đã tạo các file trong $path nhưng container không khởi động được: $error';
+  }
+
+  @override
+  String get postgresStartRetry =>
+      'Hãy xử lý nguyên nhân, đổi port nếu cần, rồi tạo lại.';
+
+  @override
+  String postgresActionFailed(String error) {
+    return 'Lệnh PostgreSQL thất bại: $error';
+  }
+
+  @override
+  String get folderNameInvalid => 'Hãy nhập tên thư mục không chứa / hoặc \\.';
+
+  @override
+  String folderKept(String path) {
+    return 'Vẫn giữ $path vì app không xác định được project đã được lưu hay chưa.';
+  }
+
+  @override
+  String postgresDockerUnreachable(String error) {
+    return 'Docker không phản hồi nên chưa tạo gì: $error';
+  }
+
+  @override
+  String postgresContainerExists(String name, String folder) {
+    return 'Chưa tạo gì vì sẽ thay thế container \"$name\" đang có (thư mục: $folder). Hãy khởi động container đó, hoặc xóa nó trước nếu không cần nữa.';
+  }
+
+  @override
+  String venvNotDeletedNoVenv(String path) {
+    return 'Chưa xóa: $path không phải môi trường ảo (không có pyvenv.cfg).';
+  }
+
+  @override
+  String venvNotDeleted(String path, String entries) {
+    return 'Chưa xóa: $path còn chứa file không thuộc môi trường ảo: $entries';
+  }
+
+  @override
+  String venvScanFailed(String error) {
+    return 'Quét thất bại: $error';
+  }
+
+  @override
+  String nginxFolderNotDeleted(String path) {
+    return 'Chưa xóa gì và vẫn giữ cài đặt: $path không có đủ nginx.conf và conf.d.';
+  }
+
+  @override
+  String nginxLeftBehind(String domain) {
+    return 'Nginx đã được cấu hình cho $domain và vẫn còn nguyên.';
+  }
+
+  @override
+  String get entryPathTaken =>
+      'Thư mục này đã có trong danh sách nên không có gì thay đổi.';
+
+  @override
+  String get gitAccountNameTaken => 'Đã có tài khoản khác dùng tên này.';
+
+  @override
+  String get gitAccountMissing =>
+      'Tài khoản này không còn trong file cấu hình nên không có gì thay đổi. Có thể một cửa sổ khác đã xóa hoặc đổi tên nó.';
 
   @override
   String get gitAccountsUnreadable =>

@@ -2,6 +2,7 @@ import 'dart:io'
     show Directory, File, Link, Platform, Process, ProcessResult;
 
 import 'git_process.dart' show kGitEnvironment;
+import 'installer.dart';
 
 class PlatformService {
   /// Run a PowerShell script file with -STA flag (required for WinForms dialogs).
@@ -407,52 +408,39 @@ if (\$result -eq [System.Windows.Forms.DialogResult]::OK) {
 
   /// Install GitHub CLI (gh) via brew/winget/apt.
   /// Returns exit code (0 = success).
-  static Future<int> installGh(void Function(String) log) async {
-    final String cmd;
-    final List<String> args;
-
+  static Future<int> installGh(void Function(String) log) {
+    final InstallCommand cmd;
     if (isMacOS) {
-      cmd = '/opt/homebrew/bin/brew';
-      args = ['install', 'gh'];
-      // Fallback if homebrew is in /usr/local
-      if (!await File(cmd).exists()) {
-        final altBrew = '/usr/local/bin/brew';
-        if (await File(altBrew).exists()) {
-          log('[+] Installing gh via brew...');
-          final result = await Process.run(altBrew, args, runInShell: true);
-          log(result.stdout.toString());
-          if (result.exitCode != 0) log(result.stderr.toString());
-          return result.exitCode;
-        }
-      }
+      cmd = (
+        executable: 'brew',
+        args: ['install', 'gh'],
+        description: 'brew install gh',
+      );
     } else if (isWindows) {
-      cmd = 'winget';
-      args = ['install', '--id', 'GitHub.cli', '-e', '--accept-source-agreements'];
+      cmd = (
+        executable: 'winget',
+        args: ['install', '--id', 'GitHub.cli', '-e', '--accept-source-agreements'],
+        description: 'winget install --id GitHub.cli',
+      );
     } else if (isDnf) {
-      cmd = 'pkexec';
-      args = [
-        'bash', '-c',
-        "dnf install -y 'dnf-command(config-manager)' && "
-            'dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && '
-            'dnf install -y gh',
-      ];
+      cmd = (
+        executable: 'pkexec',
+        args: [
+          'bash', '-c',
+          "dnf install -y 'dnf-command(config-manager)' && "
+              'dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo && '
+              'dnf install -y gh',
+        ],
+        description: 'dnf install gh (GitHub repository)',
+      );
     } else {
-      cmd = 'pkexec';
-      args = ['apt', 'install', '-y', 'gh'];
+      cmd = (
+        executable: 'pkexec',
+        args: ['apt', 'install', '-y', 'gh'],
+        description: 'pkexec apt install -y gh',
+      );
     }
-
-    log('[+] Installing gh...');
-    try {
-      final result = await Process.run(cmd, args, runInShell: true);
-      final output = result.stdout.toString().trim();
-      final error = result.stderr.toString().trim();
-      if (output.isNotEmpty) log(output);
-      if (result.exitCode != 0 && error.isNotEmpty) log('[ERROR] $error');
-      return result.exitCode;
-    } catch (e) {
-      log('[ERROR] $e');
-      return 1;
-    }
+    return runInstaller(cmd, log, done: 'GitHub CLI installed successfully!');
   }
 
   /// Check if VSCode is installed
@@ -476,6 +464,15 @@ if (\$result -eq [System.Windows.Forms.DialogResult]::OK) {
     } catch (_) {
       return false;
     }
+  }
+
+  static Future<int> installVscode(void Function(String line) onOutput) async {
+    final exitCode = await runInstaller(vscodeInstallCommand(), onOutput,
+        done: 'VSCode installed successfully!');
+    if (exitCode == 0 && isWindows) {
+      onOutput('[+] Please restart the app for VSCode to be detected.');
+    }
+    return exitCode;
   }
 
   /// Install command for VSCode
@@ -587,21 +584,16 @@ if (\$result -eq [System.Windows.Forms.DialogResult]::OK) {
   /// - Windows: `cmd /c code <path>`.
   /// - Linux: `code <path>`.
   ///
-  /// Returns `true` nếu launch OK, `false` nếu Process.run fail.
+  /// Returns `true` nếu launch OK, `false` nếu lệnh lỗi hoặc không chạy được.
   static Future<bool> openInVscode(String path) async {
     try {
-      if (isMacOS) {
-        await Process.run('open', [
-          '-a',
-          'Visual Studio Code',
-          path,
-        ], runInShell: true);
-      } else if (isWindows) {
-        await Process.run('cmd', ['/c', 'code', path], runInShell: true);
-      } else {
-        await Process.run('code', [path], runInShell: true);
-      }
-      return true;
+      final (command, args) = isMacOS
+          ? ('open', ['-a', 'Visual Studio Code', path])
+          : isWindows
+              ? ('cmd', ['/c', 'code', path])
+              : ('code', [path]);
+      final result = await Process.run(command, args, runInShell: true);
+      return result.exitCode == 0;
     } catch (_) {
       return false;
     }
@@ -693,12 +685,5 @@ if (\$result -eq [System.Windows.Forms.DialogResult]::OK) {
       return '$venvPath\\Scripts\\python.exe';
     }
     return '$venvPath/bin/python';
-  }
-
-  static String venvPip(String venvPath) {
-    if (isWindows) {
-      return '$venvPath\\Scripts\\pip.exe';
-    }
-    return '$venvPath/bin/pip';
   }
 }

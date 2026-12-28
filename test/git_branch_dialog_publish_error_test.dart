@@ -92,9 +92,8 @@ void main() {
                       currentBranch: currentBranch,
                       branchColor: (_) => Colors.blue,
                       onChanged: (_) {},
-                      pullDialogBuilder:
-                          (name, path, {targetBranch, currentBranch}) =>
-                              const SizedBox.shrink(),
+                      pullDialogBuilder: (name, path, {targetBranch}) =>
+                          const SizedBox.shrink(),
                       commitDialogBuilder: (name, path) =>
                           const SizedBox.shrink(),
                       prDialogBuilder: (name, path, currentBranch) =>

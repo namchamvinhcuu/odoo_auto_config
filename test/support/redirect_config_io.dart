@@ -104,12 +104,20 @@ base class RedirectConfigIO extends IOOverrides {
   Future<FileStat> stat(String path) => super.stat(_map(path));
 
   /// Không gọi `super`: bản của SDK bỏ ký tự kết thúc chuỗi của path nên không
-  /// nhận ra symlink. Root zone không có override này.
+  /// nhận ra symlink. Root zone không có override này, trừ khi nó được đặt cho
+  /// mọi zone bằng `IOOverrides.global`.
   @override
   Future<FileSystemEntityType> fseGetType(String path, bool followLinks) {
     final mapped = _map(path);
-    return Zone.root
-        .run(() => FileSystemEntity.type(mapped, followLinks: followLinks));
+    return Zone.root.run(() {
+      final global = IOOverrides.current;
+      IOOverrides.global = null;
+      try {
+        return FileSystemEntity.type(mapped, followLinks: followLinks);
+      } finally {
+        IOOverrides.global = global;
+      }
+    });
   }
 
   @override
@@ -151,6 +159,9 @@ class ObservedFile extends Fake implements File {
   Future<bool> exists() => _real.exists();
 
   @override
+  bool existsSync() => _real.existsSync();
+
+  @override
   Future<File> create({bool recursive = false, bool exclusive = false}) =>
       _real.create(recursive: recursive, exclusive: exclusive);
 
@@ -159,6 +170,9 @@ class ObservedFile extends Fake implements File {
     if (statError case final error?) throw error;
     return _real.stat();
   }
+
+  @override
+  Future<int> length() => _real.length();
 
   @override
   Future<RandomAccessFile> open({FileMode mode = FileMode.read}) =>
@@ -173,6 +187,9 @@ class ObservedFile extends Fake implements File {
 
   @override
   Future<Uint8List> readAsBytes() => _real.readAsBytes();
+
+  @override
+  Uint8List readAsBytesSync() => _real.readAsBytesSync();
 
   @override
   Future<File> writeAsString(String contents,

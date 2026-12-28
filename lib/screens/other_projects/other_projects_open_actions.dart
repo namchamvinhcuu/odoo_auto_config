@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -13,20 +11,11 @@ import 'package:odoo_auto_config/widgets/vscode_install_dialog.dart';
 mixin OtherProjectsOpenActions<T extends ConsumerStatefulWidget>
     on ConsumerState<T> {
   Future<void> openInFileManager(String path) async {
-    try {
-      if (Platform.isMacOS) {
-        await Process.run('open', [path], runInShell: true);
-      } else if (Platform.isWindows) {
-        await Process.run('explorer', [path], runInShell: true);
-      } else {
-        await Process.run('xdg-open', [path], runInShell: true);
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.couldNotOpen(path))),
-        );
-      }
+    final ok = await PlatformService.openInFileManager(path);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.couldNotOpen(path))),
+      );
     }
   }
 

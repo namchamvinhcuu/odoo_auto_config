@@ -46,24 +46,44 @@ class _NginxTabState extends ConsumerState<NginxTab> {
 
   // ── Nginx settings ──
 
+  /// The form as it was last loaded: a save writes only what differs from it.
+  Map<String, String> _loaded = {};
+
+  Map<String, String> get _form => {
+        'confDir': _confDirController.text.trim(),
+        'domainSuffix': _domainSuffixController.text.trim(),
+        'containerName': _containerNameController.text.trim(),
+      };
+
   Future<void> _loadNginxSettings() async {
+    await _fillForm();
+    if (mounted && _hasNginxConfig) _checkPorts();
+  }
+
+  Future<void> _fillForm() async {
     final nginx = await NginxService.loadSettings();
+    if (!mounted) return;
     _confDirController.text = (nginx['confDir'] ?? '').toString();
     _domainSuffixController.text = (nginx['domainSuffix'] ?? '').toString();
     _containerNameController.text =
         (nginx['containerName'] ?? 'nginx').toString();
-    if (mounted) {
-      setState(() {}); // rebuild to update _hasNginxConfig
-      if (_hasNginxConfig) _checkPorts();
-    }
+    // A key the file lacks is not "loaded", so the first save writes it.
+    _loaded = {
+      for (final MapEntry(:key, :value) in _form.entries)
+        if (nginx.containsKey(key)) key: value,
+    };
+    setState(() {}); // rebuild to update _hasNginxConfig
   }
 
-  Future<void> _saveNginxSettings() async {
+  /// Saves the edited fields, or with [all] every field, and then shows what the
+  /// file holds.
+  Future<void> _saveNginxSettings({bool all = false}) async {
+    final form = _form;
     await NginxService.saveSettings({
-      'confDir': _confDirController.text.trim(),
-      'domainSuffix': _domainSuffixController.text.trim(),
-      'containerName': _containerNameController.text.trim(),
+      for (final MapEntry(:key, :value) in form.entries)
+        if (all || _loaded[key] != value) key: value,
     });
+    await _fillForm();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.nginxSaved)),
@@ -80,23 +100,33 @@ class _NginxTabState extends ConsumerState<NginxTab> {
       path = await FilePicker.platform
           .getDirectoryPath(dialogTitle: context.l10n.nginxConfDir);
     }
-    if (path != null) _confDirController.text = path;
+    if (path != null && mounted) _confDirController.text = path;
   }
 
   // ── Port check ──
 
   Future<void> _checkPorts() async {
+    if (!mounted) return;
     setState(() => _checkingPorts = true);
-    final result = await NginxService.checkNginxPorts(
-        _containerNameController.text.trim().isEmpty
-            ? 'nginx'
-            : _containerNameController.text.trim());
-    if (mounted) {
+    try {
+      final result = await NginxService.checkNginxPorts(
+          _containerNameController.text.trim().isEmpty
+              ? 'nginx'
+              : _containerNameController.text.trim());
+      if (!mounted) return;
       setState(() {
         _portConflicts = result.conflicts;
         _dockerNginxRunning = result.dockerNginxRunning;
-        _checkingPorts = false;
       });
+    } catch (e) {
+      debugPrint('[NginxTab] cannot check the ports: $e');
+      if (!mounted) return;
+      setState(() {
+        _nginxError = '$e';
+        _portConflicts ??= []; // null would make [build] check again at once
+      });
+    } finally {
+      if (mounted) setState(() => _checkingPorts = false);
     }
   }
 
@@ -137,9 +167,8 @@ class _NginxTabState extends ConsumerState<NginxTab> {
           await Process.run(docker, ['start', container], runInShell: true);
       if (result.exitCode != 0) {
         // Container doesn't exist - try docker compose up from nginx project dir
-        final confDir = _confDirController.text.trim();
         final nginxRoot =
-            confDir.endsWith('conf.d') ? p.dirname(confDir) : confDir;
+            NginxService.projectRoot(_confDirController.text.trim());
         final composeFile = File(p.join(nginxRoot, 'docker-compose.yml'));
         if (await composeFile.exists()) {
           final composeResult = await Process.run(
@@ -236,6 +265,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
     final confDInside = Directory(p.join(path, 'conf.d'));
     final confDir =
         await confDInside.exists() ? p.join(path, 'conf.d') : path;
+    if (!mounted) return;
 
     setState(() {
       _confDirController.text = confDir;
@@ -248,9 +278,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
   Future<void> _deleteNginxConfig() async {
     bool deleteFolder = false;
     final confDir = _confDirController.text.trim();
-    // Derive nginx root (parent of conf.d)
-    final nginxRoot =
-        confDir.endsWith('conf.d') ? p.dirname(confDir) : confDir;
+    final nginxRoot = NginxService.projectRoot(confDir);
 
     final confirmed = await AppDialog.show<bool>(
       context: context,
@@ -268,7 +296,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
             children: [
               Text(context.l10n.nginxDeleteConfirmText),
               const SizedBox(height: AppSpacing.xs),
-              Text(confDir,
+              Text(deleteFolder ? nginxRoot : confDir,
                   style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: AppFontSize.sm,
@@ -299,13 +327,26 @@ class _NginxTabState extends ConsumerState<NginxTab> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
     if (deleteFolder) {
+      final l10n = context.l10n;
+      String? problem;
       try {
-        final dir = Directory(nginxRoot);
-        if (await dir.exists()) await dir.delete(recursive: true);
-      } catch (_) {}
+        if (!await NginxService.deleteProject(nginxRoot)) {
+          problem = l10n.nginxFolderNotDeleted(nginxRoot);
+        }
+      } catch (e) {
+        debugPrint('[NginxTab] delete $nginxRoot failed: $e');
+        problem = l10n.failedToDelete(e.toString());
+      }
+      if (!mounted) return;
+      if (problem != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(problem), backgroundColor: Colors.red),
+        );
+        return;
+      }
     }
 
     setState(() {
@@ -313,7 +354,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
       _domainSuffixController.clear();
       _containerNameController.text = 'nginx';
     });
-    await _saveNginxSettings();
+    await _saveNginxSettings(all: true);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.nginxDeleted)),
@@ -328,7 +369,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
         onCreated: (confDir, domain) {
           _confDirController.text = confDir;
           _domainSuffixController.text = '.$domain';
-          _saveNginxSettings();
+          _saveNginxSettings(all: true);
           setState(() {
             _editingNginx = false;
           });
@@ -716,6 +757,7 @@ class _NginxTabState extends ConsumerState<NginxTab> {
             FilledButton.icon(
               onPressed: () async {
                 await _saveNginxSettings();
+                if (!mounted) return;
                 setState(() => _editingNginx = false);
                 _checkPorts();
               },

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:odoo_auto_config/models/json_values.dart';
 import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
@@ -44,7 +45,7 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
 
   Future<bool> _loadViewPreference() async {
     final settings = await StorageService.loadSettings();
-    return settings['gridView'] as bool? ?? true;
+    return boolOf(settings['gridView']) ?? true;
   }
 
   Future<void> reload() async {
@@ -56,9 +57,18 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
     ));
   }
 
-  Future<void> addProject(ProjectInfo project) async {
-    await StorageService.addProject(project.toJson());
+  /// The project as last loaded: every change made here reloads the list.
+  /// Null for an empty path: entries without one are not the same entry.
+  ProjectInfo? listed(String path) => state.valueOrNull?.projects
+      .where((p) => path.isNotEmpty && p.path == path)
+      .firstOrNull;
+
+  /// Refuses a folder that is already listed: replacing its entry would drop the
+  /// nginx and database links.
+  Future<PatchResult> addProject(ProjectInfo project) async {
+    final result = await StorageService.addEntry('projects', project.toJson());
     await reload();
+    return result;
   }
 
   /// Returns conflict message if port conflict, null otherwise.
@@ -67,16 +77,24 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
         project.httpPort, project.longpollingPort, project.path);
   }
 
-  /// The project is removed even when its nginx cleanup fails: [warning] when
-  /// the cleanup was only partly applied, [error] when it did not happen.
-  Future<({String? warning, String? error})> deleteProject(
+  /// The project is removed even when its nginx cleanup fails: [nginx] says how
+  /// the cleanup went, [error] why it did not happen.
+  Future<({NginxRemoval? nginx, String? error})> deleteProject(
       ProjectInfo project) async {
-    String? warning;
+    NginxRemoval? nginx;
     String? error;
-    // Cleanup nginx if configured
-    if (project.hasNginx) {
+    // Another window may have set or removed nginx since [project] was loaded.
+    // An unreadable config loads as an empty list, which says nothing.
+    final projects = await _loadProjects();
+    final saved = StorageService.isConfigUnreadable
+        ? project
+        // Entries without a path (hand-edited config) are not the same entry.
+        : projects
+            .where((p) => p.path.isNotEmpty && p.path == project.path)
+            .firstOrNull;
+    if (saved != null && saved.hasNginx) {
       try {
-        warning = await NginxService.removeNginx(project.nginxSubdomain!);
+        nginx = await NginxService.removeNginx(saved.nginxSubdomain!);
       } catch (e) {
         debugPrint('[OdooProjectsProvider] nginx cleanup failed for ${project.path}: $e');
         error = e.toString();
@@ -84,24 +102,21 @@ class OdooProjectsNotifier extends AsyncNotifier<OdooProjectsState> {
     }
     await StorageService.removeProject(project.path);
     await reload();
-    return (warning: warning, error: error);
+    return (nginx: nginx, error: error);
   }
 
-  /// Replace a project. Used for nginx, edit, etc. addProject replaces by path
-  /// in one write, so a failed save never drops the project.
-  Future<void> updateProject(ProjectInfo old, ProjectInfo updated) async {
-    await StorageService.addProject(updated.toJson());
-    if (old.path != updated.path) {
-      await StorageService.removeProject(old.path);
-    }
+  /// Saves only what differs between [old] and [updated], in one write: [old] may
+  /// be older than what another window saved.
+  Future<PatchResult> updateProject(
+      ProjectInfo old, ProjectInfo updated) async {
+    final result = await StorageService.patchEntry('projects', old.path,
+        StorageService.changedKeys(old.toJson(), updated.toJson()));
     await reload();
+    return result;
   }
 
-  Future<void> toggleFavourite(ProjectInfo project) async {
-    final updated = project.copyWith(favourite: !project.favourite);
-    await StorageService.addProject(updated.toJson());
-    await reload();
-  }
+  Future<PatchResult> toggleFavourite(ProjectInfo project) =>
+      updateProject(project, project.copyWith(favourite: !project.favourite));
 
   Future<void> toggleGridView() async {
     final current = state.valueOrNull;

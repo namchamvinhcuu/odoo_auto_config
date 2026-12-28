@@ -1,11 +1,11 @@
-import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
 import 'package:odoo_auto_config/services/git_pull_rebase_service.dart';
 import 'repo_info.dart';
+import 'package:odoo_auto_config/widgets/git_error_text.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 import 'package:odoo_auto_config/widgets/pull_rebase_log.dart';
 
@@ -42,9 +42,14 @@ class _GitActionDialogState extends State<GitActionDialog> {
   /// they get one "Pull (rebase) (N)" button once the batch is done.
   final List<RepoInfo> _rebaseCandidates = [];
 
+  /// The branch of each repo as the user saw it. [RepoInfo] is shared and changes
+  /// with every reload, also with the one after a rejected push.
+  late final Map<RepoInfo, String> _shownBranches;
+
   @override
   void initState() {
     super.initState();
+    _shownBranches = {for (final repo in widget.repos) repo: repo.branch};
     _run();
   }
 
@@ -55,6 +60,7 @@ class _GitActionDialogState extends State<GitActionDialog> {
   }
 
   void _addLine(String line) {
+    if (!mounted) return;
     if (line.contains('\r')) line = line.split('\r').last;
     if (line.trim().isEmpty) return;
     setState(() => _logLines.add(line));
@@ -73,15 +79,20 @@ class _GitActionDialogState extends State<GitActionDialog> {
     setState(() => _running = true);
     if (mounted) context.setDialogRunning(true);
     for (final repo in widget.repos) {
-      switch (widget.action) {
-        case 'pull':
-          await _pullRepo(repo);
-        case 'push':
-          await _pushRepo(repo);
-        case 'switch':
-          await _switchRepo(repo, widget.branch!);
-        case 'publish':
-          await _publishRepo(repo);
+      // One repo that cannot be used must not stop the others.
+      try {
+        switch (widget.action) {
+          case 'pull':
+            await _pullRepo(repo);
+          case 'push':
+            await _pushRepo(repo);
+          case 'switch':
+            await _switchRepo(repo, widget.branch!);
+          case 'publish':
+            await _publishRepo(repo);
+        }
+      } catch (e) {
+        _addError(repo, e);
       }
     }
     widget.onDone();
@@ -91,11 +102,16 @@ class _GitActionDialogState extends State<GitActionDialog> {
     }
   }
 
+  void _addError(RepoInfo repo, Object error) {
+    if (!mounted) return;
+    final reason = gitErrorText(context.l10n, error);
+    _addLine('\x1B[0;31m[-] ${repo.name}: $reason\x1B[0m');
+  }
+
   Future<void> _pullRepo(RepoInfo repo) async {
     _addLine('\x1B[0;34m[*] Pulling ${repo.name}...\x1B[0m');
     final process = await startGit(['pull'], workingDir: repo.path);
-    await _listenProcess(process);
-    final exitCode = await process.exitCode;
+    final exitCode = await followProcess(process, _addLine);
     if (exitCode == 0) {
       _addLine('\x1B[0;32m[+] ${repo.name}: done\x1B[0m');
       return;
@@ -113,9 +129,9 @@ class _GitActionDialogState extends State<GitActionDialog> {
   /// rejection cannot loop back into another offer.
   Future<void> _pushRepo(RepoInfo repo, {bool offerRebase = true}) async {
     _addLine('\x1B[0;36m[>] Pushing ${repo.name}...\x1B[0m');
+    await _requireShownBranch(repo);
     final process = await startGit(['push'], workingDir: repo.path);
-    await _listenProcess(process);
-    final exitCode = await process.exitCode;
+    final exitCode = await followProcess(process, _addLine);
     if (exitCode == 0) {
       _addLine('\x1B[0;32m[+] ${repo.name}: pushed\x1B[0m');
       return;
@@ -133,6 +149,13 @@ class _GitActionDialogState extends State<GitActionDialog> {
     _rebaseCandidates.add(repo);
   }
 
+  Future<void> _requireShownBranch(RepoInfo repo) async {
+    final branch = _shownBranches[repo]!;
+    // Empty while the branch could not be read.
+    if (branch.isEmpty) return;
+    await GitBranchService.requireHead(repo.path, branch);
+  }
+
   /// Pull --rebase every repo collected in [_rebaseCandidates]; for the 'push'
   /// action, push each one again once its commits are on top of the remote.
   Future<void> _pullRebaseCandidates() async {
@@ -147,6 +170,7 @@ class _GitActionDialogState extends State<GitActionDialog> {
       if (!mounted) break;
       _addLine('\x1B[0;34m[*] git pull --rebase --autostash (${repo.name})\x1B[0m');
       try {
+        if (widget.action == 'push') await _requireShownBranch(repo);
         final result = await GitPullRebaseService.pullRebase(
           repo.path,
           onOutput: (line) {
@@ -159,7 +183,7 @@ class _GitActionDialogState extends State<GitActionDialog> {
           await _pushRepo(repo, offerRebase: false);
         }
       } catch (e) {
-        if (mounted) _addLine('\x1B[0;31m[-] ${repo.name}: $e\x1B[0m');
+        _addError(repo, e);
       }
     }
     widget.onDone();
@@ -170,15 +194,16 @@ class _GitActionDialogState extends State<GitActionDialog> {
   }
 
   Future<void> _publishRepo(RepoInfo repo) async {
-    _addLine(
-        '\x1B[0;36m[>] Publishing ${repo.name} (${repo.branch})...\x1B[0m');
+    final branch = _shownBranches[repo]!;
+    _addLine('\x1B[0;36m[>] Publishing ${repo.name} ($branch)...\x1B[0m');
     final process = await startGit(
-      ['push', '-u', 'origin', repo.branch],
+      GitBranchService.publishArgs(branch),
       workingDir: repo.path,
+      shell: false,
     );
-    await _listenProcess(process);
-    final exitCode = await process.exitCode;
+    final exitCode = await followProcess(process, _addLine);
     if (exitCode == 0) {
+      await GitBranchService.rememberPublished(repo.path, branch);
       _addLine('\x1B[0;32m[+] ${repo.name}: published\x1B[0m');
     } else {
       _addLine('\x1B[0;31m[-] ${repo.name}: publish failed\x1B[0m');
@@ -187,36 +212,13 @@ class _GitActionDialogState extends State<GitActionDialog> {
 
   Future<void> _switchRepo(RepoInfo repo, String branch) async {
     _addLine('\x1B[0;34m[*] Switching ${repo.name} to $branch...\x1B[0m');
-    var result = await runGit(['checkout', branch], workingDir: repo.path);
-    if (result.exitCode != 0) {
-      result = await runGit(
-        ['checkout', '-b', branch, 'origin/$branch'],
-        workingDir: repo.path,
-      );
-    }
-    if (result.exitCode != 0) {
-      result = await runGit(['checkout', '-b', branch], workingDir: repo.path);
-    }
-    if (result.exitCode == 0) {
-      _addLine('\x1B[0;32m[+] ${repo.name}: switched to $branch\x1B[0m');
+    final result =
+        await GitBranchService.switchOrCreateBranch(repo.path, branch);
+    if (result.success) {
+      _addLine('\x1B[0;32m[+] ${repo.name}: ${result.output}\x1B[0m');
     } else {
-      final err = (result.stderr as String).trim();
-      _addLine('\x1B[0;31m[-] ${repo.name}: failed — $err\x1B[0m');
+      _addLine('\x1B[0;31m[-] ${repo.name}: failed — ${result.output}\x1B[0m');
     }
-  }
-
-  Future<void> _listenProcess(Process process) async {
-    final stdout = process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) { if (mounted) _addLine(line); });
-    final stderr = process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) { if (mounted) _addLine(line); });
-    await process.exitCode;
-    await stdout.cancel();
-    await stderr.cancel();
   }
 
   @override

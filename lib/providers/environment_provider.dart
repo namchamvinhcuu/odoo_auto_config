@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:odoo_auto_config/models/python_info.dart';
 import 'package:odoo_auto_config/services/docker_install_service.dart';
@@ -23,6 +23,9 @@ class EnvironmentState {
   final bool autoInstalling;
   final List<String> autoLog;
 
+  /// Why the last check failed, empty when it did not. The rest is then unknown.
+  final String checkError;
+
   const EnvironmentState({
     this.loading = false,
     this.gitInstalled,
@@ -37,6 +40,7 @@ class EnvironmentState {
     this.startingDocker = false,
     this.autoInstalling = false,
     this.autoLog = const [],
+    this.checkError = '',
   });
 
   EnvironmentState copyWith({
@@ -53,6 +57,7 @@ class EnvironmentState {
     bool? startingDocker,
     bool? autoInstalling,
     List<String>? autoLog,
+    String? checkError,
   }) {
     return EnvironmentState(
       loading: loading ?? this.loading,
@@ -68,6 +73,7 @@ class EnvironmentState {
       startingDocker: startingDocker ?? this.startingDocker,
       autoInstalling: autoInstalling ?? this.autoInstalling,
       autoLog: autoLog ?? this.autoLog,
+      checkError: checkError ?? this.checkError,
     );
   }
 }
@@ -110,12 +116,6 @@ class EnvironmentNotifier extends Notifier<EnvironmentState> {
       final dockerVer =
           dockerOk ? await DockerInstallService.getVersion() : null;
 
-      // Auto-install gh if missing
-      if (!ghOk) {
-        await PlatformService.installGh((_) {});
-      }
-      final ghFinal = ghOk || await PlatformService.isGhInstalled();
-
       state = state.copyWith(
         loading: false,
         gitInstalled: gitOk,
@@ -125,101 +125,106 @@ class EnvironmentNotifier extends Notifier<EnvironmentState> {
         dockerVersion: dockerVer,
         pythonResults: pyResults,
         vscodeInstalled: vsOk,
-        ghInstalled: ghFinal,
+        ghInstalled: ghOk,
         hasNginxConfig: (nginx['confDir'] ?? '').toString().isNotEmpty,
+        checkError: '',
       );
     } catch (e) {
-      state = state.copyWith(
-        loading: false,
-        gitInstalled: state.gitInstalled ?? false,
-        dockerInstalled: state.dockerInstalled ?? false,
-        vscodeInstalled: state.vscodeInstalled ?? false,
-      );
+      // Not "not installed": Auto setup would install it again.
+      debugPrint('[EnvironmentNotifier] check failed: $e');
+      state = state.copyWith(loading: false, checkError: '$e');
     }
   }
 
-  Future<void> startDocker() async {
+  Future<DockerStart> startDocker() async {
     state = state.copyWith(startingDocker: true);
-    try {
-      await DockerInstallService.startDaemon();
-      for (var i = 0; i < 15; i++) {
-        await Future.delayed(const Duration(seconds: 2));
-        if (await DockerInstallService.isRunning()) break;
-      }
-    } catch (_) {}
+    final result = await DockerInstallService.start();
     await checkAll();
     state = state.copyWith(startingDocker: false);
+    return result;
   }
 
   /// Returns [AutoSetupResult.needsRestart] if Windows needs restart for WSL.
   Future<AutoSetupResult> autoSetup() async {
     state = state.copyWith(autoInstalling: true, autoLog: []);
+    try {
+      return await _autoSetup();
+    } finally {
+      state = state.copyWith(autoInstalling: false);
+    }
+  }
 
+  Future<AutoSetupResult> _autoSetup() async {
     void log(String line) {
       state = state.copyWith(autoLog: [...state.autoLog, line]);
     }
 
-    // 1. Git
+    final failed = <String>[];
+    // On Windows the app keeps the PATH it was started with, and on macOS the
+    // installer of Git is a window that is still open.
+    final notSeenYet = <String>[];
+
+    /// Returns false when nothing is known any more.
+    Future<bool> step(
+      String name,
+      bool Function() installed,
+      Future<int> Function(void Function(String line) log) install,
+    ) async {
+      if (!installed()) {
+        log('');
+        log('━━━ $name ━━━');
+        final exitCode = await install(log);
+        await checkAll();
+        if (state.checkError.isNotEmpty) return false;
+        if (exitCode != 0) {
+          failed.add(name);
+        } else if (!installed()) {
+          notSeenYet.add(name);
+        }
+      }
+      return true;
+    }
+
     await checkAll();
-    if (state.gitInstalled != true) {
-      log('');
-      log('━━━ Git ━━━');
-      await GitService.install(log);
-      await checkAll();
-    }
-
-    // 2. Python
-    if (state.pythonResults == null || state.pythonResults!.isEmpty) {
-      log('');
-      log('━━━ Python ━━━');
-      await PythonInstallService.install('3.11', log);
-      await checkAll();
-    }
-
-    // 3. VSCode
-    if (state.vscodeInstalled != true) {
-      log('');
-      log('━━━ VSCode ━━━');
-      final cmd = PlatformService.vscodeInstallCommand();
-      log('[+] Running: ${cmd.description}');
-      try {
-        final result = await Process.run(
-          cmd.executable,
-          cmd.args,
-          runInShell: true,
-        );
-        if (result.exitCode == 0) {
-          log('[+] VSCode installed successfully!');
-        } else {
-          log('[ERROR] VSCode installation failed');
-        }
-      } catch (e) {
-        log('[ERROR] $e');
+    var known = state.checkError.isEmpty &&
+        await step('Git', () => state.gitInstalled == true,
+            GitService.install) &&
+        await step('Python', () => state.pythonResults?.isNotEmpty == true,
+            (log) => PythonInstallService.install('3.11', log)) &&
+        await step('VSCode', () => state.vscodeInstalled == true,
+            PlatformService.installVscode) &&
+        await step('GitHub CLI', () => state.ghInstalled == true,
+            PlatformService.installGh);
+    var needsRestart = false;
+    if (known) {
+      if (PlatformService.isWindows &&
+          state.dockerInstalled != true &&
+          !await DockerInstallService.isWslInstalled()) {
+        log('');
+        log('━━━ Docker ━━━');
+        // This only installs WSL.
+        needsRestart = await DockerInstallService.install(log) == 0;
+        if (!needsRestart) failed.add('Docker');
+      } else {
+        known = await step('Docker', () => state.dockerInstalled == true,
+            DockerInstallService.install);
       }
-      await checkAll();
-    }
-
-    // 4. Docker
-    if (state.dockerInstalled != true) {
-      log('');
-      log('━━━ Docker ━━━');
-      if (PlatformService.isWindows) {
-        final wslOk = await DockerInstallService.isWslInstalled();
-        if (!wslOk) {
-          log('[+] WSL not found. Installing WSL...');
-          await DockerInstallService.install(log);
-          state = state.copyWith(autoInstalling: false);
-          return AutoSetupResult.needsRestart;
-        }
-      }
-      await DockerInstallService.install(log);
-      await checkAll();
     }
 
     log('');
-    log('[+] Auto setup complete!');
-    state = state.copyWith(autoInstalling: false);
-    return AutoSetupResult.done;
+    if (!known) {
+      log('[ERROR] Stopped, the check failed: ${state.checkError}');
+    } else if (failed.isEmpty && notSeenYet.isEmpty && !needsRestart) {
+      log('[+] Auto setup complete!');
+    }
+    if (notSeenYet.isNotEmpty) {
+      log('[WARN] Installed, but not found yet: ${notSeenYet.join(', ')}. Finish '
+          'any open installer window, restart this app and check again.');
+    }
+    if (failed.isNotEmpty) {
+      log('[ERROR] Not finished: ${failed.join(', ')}. See the messages above.');
+    }
+    return needsRestart ? AutoSetupResult.needsRestart : AutoSetupResult.done;
   }
 }
 

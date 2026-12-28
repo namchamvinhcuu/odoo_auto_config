@@ -22,6 +22,8 @@ import 'package:odoo_auto_config/models/project_info.dart';
 import 'package:odoo_auto_config/screens/odoo_projects/create_db_dialog.dart';
 import 'package:odoo_auto_config/screens/odoo_projects/project_info_dialog.dart';
 
+import 'support/widget_io.dart';
+
 void main() {
   const project = ProjectInfo(
     name: 'test_project',
@@ -70,7 +72,12 @@ void main() {
     final createButton = find.widgetWithText(FilledButton, 'Create Database');
     await tester.ensureVisible(createButton);
     await tester.pumpAndSettle();
-    await tester.tap(createButton);
+    // Dialog chỉ mở sau khi đọc xong launch.json và odoo.conf thật.
+    await tester.runAsync(() async {
+      await tester.tap(createButton);
+      await pumpUntil(tester, 'CreateDbDialog',
+          () => find.byType(CreateDbDialog).evaluate().isNotEmpty);
+    });
     await tester.pumpAndSettle();
 
     final createDbDialog = tester.widget<CreateDbDialog>(

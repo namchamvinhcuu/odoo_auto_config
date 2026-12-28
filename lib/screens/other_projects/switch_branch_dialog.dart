@@ -29,12 +29,10 @@ class SwitchBranchDialog extends StatelessWidget {
       currentBranch: currentBranch,
       branchColor: branchColor,
       onChanged: onSwitched,
-      pullDialogBuilder: (name, path, {targetBranch, currentBranch}) =>
-          SimpleGitPullDialog(
+      pullDialogBuilder: (name, path, {targetBranch}) => SimpleGitPullDialog(
         projectName: name,
         projectPath: path,
         targetBranch: targetBranch,
-        currentBranch: currentBranch,
       ),
       commitDialogBuilder: (name, path) => SimpleGitCommitDialog(
         projectName: name,

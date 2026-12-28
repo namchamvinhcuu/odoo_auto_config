@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,15 +9,19 @@ import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/generated/version.dart';
 import 'package:odoo_auto_config/providers/docker_status_provider.dart';
+import 'package:odoo_auto_config/providers/save_error_provider.dart';
 import 'package:odoo_auto_config/providers/shortcut_provider.dart';
 import 'package:odoo_auto_config/providers/theme_provider.dart';
 import 'package:odoo_auto_config/providers/unreadable_config_provider.dart';
 import 'package:odoo_auto_config/providers/update_provider.dart';
+import 'package:odoo_auto_config/services/app_shutdown.dart';
 import 'package:odoo_auto_config/services/instance_service.dart';
 import 'package:odoo_auto_config/services/shortcut_service.dart';
 // TODO: re-enable tray when ready
 // import 'package:odoo_auto_config/services/tray_service.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/update_service.dart';
+import 'package:odoo_auto_config/widgets/save_error_banner.dart';
 import 'package:odoo_auto_config/widgets/unreadable_config_banner.dart';
 import 'other_projects/other_projects_screen.dart';
 import 'environment_screen.dart';
@@ -47,6 +53,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   final List<int> _backHistory = [];
   final List<int> _forwardHistory = [];
   String? _projectLabel;
+  late final AppLifecycleListener _lifecycle;
 
   static const _tabLabels = [
     'Odoo Projects',
@@ -104,6 +111,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   void initState() {
     super.initState();
     _instance = this;
+    // Cmd+Q does not go through [onWindowClose].
+    _lifecycle = AppLifecycleListener(onExitRequested: () async {
+      // [AppShutdown] exits by itself. Without an immediate `cancel`, a second
+      // Cmd+Q would end the app in the middle of it.
+      unawaited(AppShutdown.run());
+      return AppExitResponse.cancel;
+    });
     windowManager.addListener(this);
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     _updateInstanceLabel();
@@ -115,7 +129,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
     final modifier = Platform.isMacOS
         ? HardwareKeyboard.instance.isMetaPressed
         : HardwareKeyboard.instance.isControlPressed;
-    if (modifier) {
+    // Under a dialog a tab change would dispose the screen that waits for the
+    // dialog's result, and the result would be lost.
+    if (modifier && !Navigator.of(context).canPop()) {
       if (event.logicalKey == LogicalKeyboardKey.bracketLeft) {
         _goBack();
         return true;
@@ -146,41 +162,86 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   static const _manualUrl =
       'https://github.com/namchamvinhcuu/workspace-configuration#readme';
 
-  Future<void> _openUserManual() async {
+  Future<void> _openUrl(String url) async {
+    final l10n = context.l10n;
     try {
-      if (Platform.isMacOS) {
-        await Process.run('open', [_manualUrl], runInShell: true);
-      } else if (Platform.isWindows) {
-        await Process.run('cmd', ['/c', 'start', _manualUrl], runInShell: true);
-      } else {
-        await Process.run('xdg-open', [_manualUrl], runInShell: true);
-      }
-    } catch (_) {}
+      await GitBranchService.openInBrowser(url);
+    } catch (e) {
+      debugPrint('[HomeScreen] cannot open $url: $e');
+      _showSnackBar(l10n.couldNotOpen(url));
+    }
+  }
+
+  void _showSnackBar(String message, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      action: action,
+      // With an action it would stay for ever and hold back all later messages.
+      persist: false,
+      duration: Duration(seconds: action == null ? 4 : 10),
+    ));
   }
 
   Future<void> _checkUpdateWithSnackBar() async {
-    final info = await UpdateService.checkForUpdate();
-    if (info != null && info.hasUpdate) {
-      // Provider will pick it up via its own check; but we can also set it
-      // No need — provider already has it. Just in case it missed:
-      ref.read(updateProvider.notifier).checkForUpdate();
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.updateUpToDate(appVersion))),
-      );
+    final l10n = context.l10n;
+    try {
+      final found = await ref.read(updateProvider.notifier).checkForUpdate();
+      if (!found) _showSnackBar(l10n.updateUpToDate(appVersion));
+    } catch (e) {
+      debugPrint('[Update] cannot check: $e');
+      _showSnackBar(l10n.updateCheckFailed);
     }
   }
 
   Future<void> _performUpdate() async {
-    final success = await ref.read(updateProvider.notifier).performUpdate();
-    if (!success && mounted) {
-      final updateState = ref.read(updateProvider);
-      final message = updateState.info?.downloadUrl == null
-          ? context.l10n.updateDownloadFailed
-          : context.l10n.updateInstallFailed;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(message)),
+    final l10n = context.l10n;
+    final info = ref.read(updateProvider).info!;
+    // The SnackBar button can be pressed after this screen is gone.
+    void openReleasePage() {
+      if (mounted) _openUrl(info.releaseUrl!);
+    }
+
+    if (!info.canInstall) {
+      openReleasePage();
+      return;
+    }
+    // Some failures come back every time, like a folder that cannot be written to.
+    final byHand = SnackBarAction(
+      label: l10n.updateOpenReleasePage,
+      onPressed: openReleasePage,
+    );
+    try {
+      final confirmed = await AppDialog.show<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Text(ctx.l10n.updateNow),
+              const Spacer(),
+              AppDialog.closeButton(ctx),
+            ],
+          ),
+          content: SizedBox(
+            width: AppDialog.widthSm,
+            child: Text(UpdateService.opensAgain
+                ? ctx.l10n.updateConfirm(info.latestVersion)
+                : ctx.l10n.updateConfirmPortable(info.latestVersion)),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(ctx.l10n.updateNow),
+            ),
+          ],
+        ),
       );
+      if (confirmed != true || !mounted) return;
+      await ref.read(updateProvider.notifier).performUpdate();
+    } on UpdateDownloadException catch (e) {
+      _showSnackBar('${l10n.updateDownloadFailed}\n$e', action: byHand);
+    } catch (e) {
+      _showSnackBar('${l10n.updateInstallFailed}\n$e', action: byHand);
     }
   }
 
@@ -188,6 +249,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     windowManager.removeListener(this);
+    _lifecycle.dispose();
     if (_instance == this) _instance = null;
     super.dispose();
   }
@@ -197,8 +259,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   void onWindowClose() async {
     // TODO: re-enable minimize to tray when ready
     // await TrayService.hideToTray();
-    await InstanceService.cleanup();
-    exit(0);
+    await AppShutdown.run();
   }
 
   static const _screens = <Widget>[
@@ -264,20 +325,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
   Widget build(BuildContext context) {
     final dockerStatus = ref.watch(dockerStatusProvider);
     final updateState = ref.watch(updateProvider);
-    // Its banner is shown alone: the menu does not fit under several banners in
-    // the smallest window.
+    // A config banner is shown alone: the menu does not fit under several banners
+    // in the smallest window.
     final configUnreadable = ref.watch(unreadableConfigProvider) != null;
+    final configProblem =
+        configUnreadable || ref.watch(saveErrorProvider) != null;
     final newWindowShortcut =
         ref.watch(shortcutProvider).shortcuts[ShortcutActions.newWindow];
     final newWindowTooltip = newWindowShortcut == null
         ? context.l10n.newWindow
         : '${context.l10n.newWindow}  (${newWindowShortcut.format()})';
 
-    final dockerBanner = dockerStatus.installed == false
-        ? context.l10n.dockerNotInstalledBanner
-        : (dockerStatus.installed == true && dockerStatus.running == false)
-            ? context.l10n.dockerNotRunningBanner
-            : null;
+    final dockerBanner = !dockerStatus.showBanner
+        ? null
+        : dockerStatus.installed == false
+            ? context.l10n.dockerNotInstalledBanner
+            : context.l10n.dockerNotRunningBanner;
 
     return Listener(
       onPointerDown: (event) {
@@ -292,7 +355,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
       body: Column(
         children: [
           const UnreadableConfigBanner(),
-          if (updateState.hasUpdate && !configUnreadable)
+          if (!configUnreadable) const SaveErrorBanner(),
+          if (updateState.hasUpdate && !configProblem)
             MaterialBanner(
               content: Text(
                 context.l10n.updateAvailable(
@@ -313,15 +377,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
                 else
                   TextButton(
                     onPressed: _performUpdate,
-                    child: Text(context.l10n.updateNow),
+                    child: Text(updateState.info!.canInstall
+                        ? context.l10n.updateNow
+                        : context.l10n.updateOpenReleasePage),
                   ),
                 TextButton(
-                  onPressed: () => ref.read(updateProvider.notifier).dismiss(),
+                  onPressed: updateState.updating
+                      ? null
+                      : () => ref.read(updateProvider.notifier).dismiss(),
                   child: Text(context.l10n.dismiss),
                 ),
               ],
             ),
-          if (dockerBanner != null && !configUnreadable)
+          if (dockerBanner != null && !configProblem)
             MaterialBanner(
               content: Text(dockerBanner),
               leading: Icon(Icons.sailing,
@@ -477,7 +545,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WindowListener {
                         label: const Text('Check Update'),
                       ),
                       TextButton.icon(
-                        onPressed: _openUserManual,
+                        onPressed: () => _openUrl(_manualUrl),
                         icon: const Icon(Icons.menu_book,
                             size: AppIconSize.lg),
                         label: Text(context.l10n.userManual),

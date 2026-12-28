@@ -1,9 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
-import 'package:odoo_auto_config/services/platform_service.dart';
+import 'package:odoo_auto_config/services/venv_service.dart';
 
 class PkgInfo {
   final String name;
@@ -39,12 +38,12 @@ class _PackageListDialogState extends State<PackageListDialog> {
       _error = null;
     });
 
-    final pip = PlatformService.venvPip(widget.venvPath);
     try {
       final result =
-          await Process.run(pip, ['list', '--format=json'], runInShell: true);
-      if (result.exitCode == 0) {
-        final list = (jsonDecode(result.stdout.toString()) as List<dynamic>)
+          await VenvService.pip(widget.venvPath, ['list', '--format=json']);
+      if (!mounted) return;
+      if (result.isSuccess) {
+        final list = (jsonDecode(result.stdout) as List<dynamic>)
             .map((e) => PkgInfo(
                   name: e['name']?.toString() ?? '',
                   version: e['version']?.toString() ?? '',
@@ -59,11 +58,12 @@ class _PackageListDialogState extends State<PackageListDialog> {
         });
       } else {
         setState(() {
-          _error = result.stderr.toString();
+          _error = result.stderr;
           _loading = false;
         });
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString();
         _loading = false;

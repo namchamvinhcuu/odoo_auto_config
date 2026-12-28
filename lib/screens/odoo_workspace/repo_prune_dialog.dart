@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
+import 'package:odoo_auto_config/widgets/stale_branch_tile.dart';
 
 // ── Repo Prune Dialog ──
 
 class RepoPruneDialog extends StatefulWidget {
-  final List<String> branches;
+  final List<StaleBranch> branches;
 
   const RepoPruneDialog({
     super.key,
@@ -17,12 +19,12 @@ class RepoPruneDialog extends StatefulWidget {
 }
 
 class _RepoPruneDialogState extends State<RepoPruneDialog> {
-  late final Set<String> _selected;
+  late final Set<StaleBranch> _selected;
 
   @override
   void initState() {
     super.initState();
-    _selected = widget.branches.toSet();
+    _selected = widget.branches.where((b) => b.unpushed == 0).toSet();
   }
 
   @override
@@ -50,21 +52,11 @@ class _RepoPruneDialogState extends State<RepoPruneDialog> {
             ),
             const SizedBox(height: AppSpacing.md),
             ...widget.branches.map(
-              (b) => CheckboxListTile(
-                value: _selected.contains(b),
-                onChanged: (v) {
-                  setState(() {
-                    if (v == true) {
-                      _selected.add(b);
-                    } else {
-                      _selected.remove(b);
-                    }
-                  });
-                },
-                title:
-                    Text(b, style: const TextStyle(fontFamily: 'monospace')),
-                dense: true,
-                controlAffinity: ListTileControlAffinity.leading,
+              (b) => StaleBranchTile(
+                branch: b,
+                selected: _selected.contains(b),
+                onChanged: (v) =>
+                    setState(() => v ? _selected.add(b) : _selected.remove(b)),
               ),
             ),
           ],

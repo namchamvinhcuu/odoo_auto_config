@@ -6,6 +6,7 @@ import 'package:odoo_auto_config/services/docker_install_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/services/python_install_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
+import 'package:odoo_auto_config/widgets/docker_start.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 import 'package:odoo_auto_config/widgets/status_card.dart';
 
@@ -70,9 +71,13 @@ class _DockerInstallDialogState extends State<DockerInstallDialog> {
       if (_installed) {
         // Lưu lựa chọn Docker runtime (macOS)
         if (PlatformService.isMacOS) {
-          await StorageService.updateSettings((settings) {
-            settings['dockerRuntime'] = _macOsDocker;
-          });
+          try {
+            await StorageService.updateSettings((settings) {
+              settings['dockerRuntime'] = _macOsDocker;
+            });
+          } catch (e) {
+            debugPrint('[DockerInstallDialog] runtime not saved: $e');
+          }
         }
         widget.onInstalled();
       }
@@ -261,18 +266,15 @@ class _DockerInstallDialogState extends State<DockerInstallDialog> {
 
   Future<void> _startDocker() async {
     setState(() => _startingDocker = true);
-    try {
-      await DockerInstallService.startDaemon();
-      setState(() {
-        _logLines.add('');
-        _logLines.add('[+] Docker is starting...');
-        _startingDocker = false;
-      });
-    } catch (e) {
-      setState(() {
-        _logLines.add('[ERROR] $e');
-        _startingDocker = false;
-      });
-    }
+    final start = await DockerInstallService.start();
+    if (!mounted) return;
+    final problem = dockerStartProblem(context.l10n, start);
+    setState(() {
+      _logLines.add('');
+      _logLines
+          .add(problem == null ? '[+] Docker is running' : '[ERROR] $problem');
+      _startingDocker = false;
+    });
+    widget.onInstalled();
   }
 }

@@ -48,10 +48,23 @@ class _LogOutputState extends State<LogOutput> {
   ScrollController get _scrollController =>
       widget.scrollController ?? (_ownController ??= ScrollController());
 
+  /// Not taken from the old widget: callers add to one list, so both widgets
+  /// hold the same one.
+  int _lineCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lineCount = widget.lines.length;
+  }
+
   @override
   void didUpdateWidget(covariant LogOutput oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.lines.length > oldWidget.lines.length) {
+    final grew = widget.lines.length > _lineCount;
+    _lineCount = widget.lines.length;
+    // A caller with its own controller scrolls by itself.
+    if (grew && widget.scrollController == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollController.hasClients) {
           _scrollController.animateTo(

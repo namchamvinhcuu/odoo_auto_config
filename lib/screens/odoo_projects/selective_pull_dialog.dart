@@ -42,8 +42,13 @@ class _SelectivePullDialogState extends State<SelectivePullDialog> {
       await for (final entity in addonsDir.list()) {
         if (entity is Directory) {
           final gitDir = Directory(p.join(entity.path, '.git'));
-          if (await gitDir.exists()) {
-            repos.add(p.basename(entity.path));
+          try {
+            if (await gitDir.exists()) {
+              repos.add(p.basename(entity.path));
+            }
+          } on FileSystemException catch (e) {
+            // One folder the user cannot enter must not hide the rest.
+            debugPrint('[SelectivePull] skipped ${entity.path}: $e');
           }
         }
       }
@@ -51,11 +56,9 @@ class _SelectivePullDialogState extends State<SelectivePullDialog> {
 
       // Load persisted selection
       final settings = await StorageService.loadSettings();
-      final saved = (settings[_storageKey] as List?)
-              ?.map((e) => e.toString())
-              .where((r) => repos.contains(r))
-              .toList() ??
-          [];
+      final saved = StorageService.namesIn(settings, _storageKey)
+          .where((r) => repos.contains(r))
+          .toList();
 
       if (mounted) {
         setState(() {
@@ -65,30 +68,34 @@ class _SelectivePullDialogState extends State<SelectivePullDialog> {
         });
       }
     } catch (e) {
+      debugPrint('[SelectivePull] cannot load ${widget.projectPath}: $e');
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _saveSelection() async {
-    await StorageService.updateSettings((settings) {
-      settings[_storageKey] = _selectedRepos;
-    });
-  }
+  /// Saves only the change: `_selectedRepos` lacks repos that are missing on disk
+  /// or were selected in another window.
+  Future<void> _saveChange(
+          {List<String> add = const [], List<String> remove = const []}) =>
+      StorageService.updateSettings((settings) => StorageService.changeNames(
+          settings, _storageKey,
+          add: add, remove: remove));
 
   void _addRepo(String repo) {
     if (_selectedRepos.contains(repo)) return;
     setState(() => _selectedRepos.add(repo));
-    _saveSelection();
+    _saveChange(add: [repo]);
   }
 
   void _removeRepo(String repo) {
     setState(() => _selectedRepos.remove(repo));
-    _saveSelection();
+    _saveChange(remove: [repo]);
   }
 
   void _clearAll() {
-    setState(() => _selectedRepos.clear());
-    _saveSelection();
+    final cleared = _selectedRepos;
+    setState(() => _selectedRepos = []);
+    _saveChange(remove: cleared);
   }
 
   void _pull() {

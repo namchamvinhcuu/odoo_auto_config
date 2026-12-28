@@ -8,6 +8,8 @@ import 'package:odoo_auto_config/providers/odoo_projects_provider.dart';
 import 'package:odoo_auto_config/providers/other_projects_provider.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'package:odoo_auto_config/widgets/clone_repository_dialog.dart';
+import 'package:odoo_auto_config/widgets/nginx_removal_message.dart';
+import 'package:odoo_auto_config/widgets/save_problem.dart';
 import 'import_workspace_dialog.dart';
 import 'other_project_grid_view.dart';
 import 'other_project_list_view.dart';
@@ -147,17 +149,23 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen>
   Set<String> _allTypes(List<WorkspaceInfo> workspaces) =>
       workspaces.map((w) => w.type).where((t) => t.isNotEmpty).toSet();
 
+  // The notifier is read before each dialog: a tab switch under the dialog
+  // disposes this screen, and the change must still be saved.
+
   Future<void> _importWorkspace() async {
+    final notifier = ref.read(otherProjectsProvider.notifier);
     final result = await AppDialog.show<WorkspaceInfo>(
       context: context,
       builder: (ctx) => const ImportWorkspaceDialog(),
     );
     if (result != null) {
-      await ref.read(otherProjectsProvider.notifier).addWorkspace(result);
+      final saved = await notifier.addWorkspace(result);
+      if (mounted) context.showSaveProblem(saved);
     }
   }
 
   Future<void> _cloneRepository() async {
+    final notifier = ref.read(otherProjectsProvider.notifier);
     final result = await AppDialog.show<CloneRepositoryResult>(
       context: context,
       builder: (ctx) => const CloneRepositoryDialog(),
@@ -170,8 +178,12 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen>
         description: result.description,
         createdAt: DateTime.now().toIso8601String(),
       );
-      await ref.read(otherProjectsProvider.notifier).addWorkspace(workspace);
-      if (mounted) {
+      final saved = await notifier.addWorkspace(workspace);
+      if (saved == PatchResult.conflict) {
+        // Listed before, its folder was deleted and is now cloned again.
+        notifier.loadBranchStatus(workspace.path);
+      }
+      if (mounted && !context.showSaveProblem(saved)) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(context.l10n.clonedAndAdded(workspace.name))),
         );
@@ -180,6 +192,7 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen>
   }
 
   Future<void> _editWorkspace(WorkspaceInfo workspace) async {
+    final notifier = ref.read(otherProjectsProvider.notifier);
     final result = await AppDialog.show<WorkspaceInfo>(
       context: context,
       builder: (ctx) => ImportWorkspaceDialog(existing: workspace),
@@ -192,21 +205,30 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen>
             ? () => workspace.nginxSubdomain
             : null,
       );
-      await ref
-          .read(otherProjectsProvider.notifier)
-          .updateWorkspace(workspace, updated);
+      final saved = await notifier.updateWorkspace(workspace, updated);
+      if (mounted) context.showSaveProblem(saved);
+      if (saved != PatchResult.patched) return;
       final port = updated.port;
-      if (updated.hasNginx && port != null && port != workspace.port) {
-        await updateNginxPort(updated.nginxSubdomain!, workspace.port, port);
+      // Another window may have changed the nginx link meanwhile; the save has
+      // just reloaded the list.
+      final entry = notifier.listed(updated.path);
+      if (entry != null &&
+          entry.hasNginx &&
+          port != null &&
+          port != workspace.port) {
+        await updateNginxPort(entry.nginxSubdomain!, workspace.port, port);
       }
     }
   }
 
   Future<void> _toggleFavourite(WorkspaceInfo ws) async {
-    await ref.read(otherProjectsProvider.notifier).toggleFavourite(ws);
+    final saved =
+        await ref.read(otherProjectsProvider.notifier).toggleFavourite(ws);
+    if (mounted) context.showSaveProblem(saved);
   }
 
   Future<void> _remove(WorkspaceInfo workspace) async {
+    final notifier = ref.read(otherProjectsProvider.notifier);
     final confirmed = await AppDialog.show<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -228,18 +250,17 @@ class _OtherProjectsScreenState extends ConsumerState<OtherProjectsScreen>
       ),
     );
     if (confirmed == true) {
-      final (:warning, :error) = await ref
-          .read(otherProjectsProvider.notifier)
-          .deleteWorkspace(workspace);
-      if ((warning ?? error) != null && mounted) {
+      final (:nginx, :error) = await notifier.deleteWorkspace(workspace);
+      if (!mounted) return;
+      if (error != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(error != null
-                ? context.l10n.nginxFailed(error)
-                : context.l10n.nginxNotFullyApplied(warning!)),
+            content: Text(context.l10n.nginxFailed(error)),
             backgroundColor: Colors.red,
           ),
         );
+      } else if (nginx?.warning != null || nginx?.keptAs != null) {
+        context.showNginxRemoval(nginx!.domain, nginx);
       }
     }
   }

@@ -1,15 +1,17 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/screens/home_screen.dart';
+import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
 import 'package:odoo_auto_config/services/git_token_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
+import 'package:odoo_auto_config/services/pull_request_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'repo_commit_dialog.dart';
+import 'package:odoo_auto_config/widgets/git_error_text.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
 
 // ── Repo Create PR Dialog ──
@@ -42,6 +44,7 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
   bool _ghAuthed = false;
   bool _ghNativeAuth = false;
   bool _noChanges = false;
+  String? _loadError;
   String? _token;
   String _baseBranch = 'main';
   List<String> _remoteBranches = [];
@@ -62,30 +65,43 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
     super.dispose();
   }
 
-  /// Read GitHub token from project's git-repositories script.
-  Future<String?> _readProjectToken(String projectPath) async {
-    final shPath = p.join(projectPath, 'git-repositories.sh');
-    final ps1Path = p.join(projectPath, 'git-repositories.ps1');
-    String? scriptPath;
-    if (await File(ps1Path).exists()) {
-      scriptPath = ps1Path;
-    } else if (await File(shPath).exists()) {
-      scriptPath = shPath;
+  /// The token of the project's git-repositories script. The project is the
+  /// nearest folder above the repo that has one: usually two levels up, more for
+  /// a repo in a sub folder.
+  Future<String?> _readProjectToken() async {
+    var folder = p.dirname(widget.repoPath);
+    while (true) {
+      for (final name in ['git-repositories.ps1', 'git-repositories.sh']) {
+        final script = File(p.join(folder, name));
+        if (await script.exists()) {
+          // Literal token (old scripts) or GITHUB_TOKEN from ~/.secrets/github.env.
+          return GitTokenService.resolveScriptToken(await script.readAsString());
+        }
+      }
+      final parent = p.dirname(folder);
+      if (parent == folder) return null;
+      folder = parent;
     }
-    if (scriptPath == null) return null;
-    final content = await File(scriptPath).readAsString();
-    // Literal token (old scripts) or GITHUB_TOKEN from ~/.secrets/github.env.
-    return GitTokenService.resolveScriptToken(content);
   }
 
   Future<void> _checkGh() async {
+    try {
+      await _loadForm();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadForm() async {
     final result = await PlatformService.runGh(['--version']);
     final installed = result.exitCode == 0;
 
     // Read token from project's git-repositories script (project-specific account)
-    // repoPath is projectPath/addons/repoName/ → project root is 2 levels up
-    final projectPath = p.dirname(p.dirname(widget.repoPath));
-    String? token = await _readProjectToken(projectPath);
+    String? token = await _readProjectToken();
     // Fall back to default git account token
     token ??= await StorageService.getDefaultGitToken();
 
@@ -98,31 +114,8 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
     // Authed = either gh auth login or app token
     final authed = ghNativeAuth || token != null;
 
-    List<String> branches = [];
-    final brResult = await runGit(
-      ['branch', '-r', '--format=%(refname:short)'],
-      workingDir: widget.repoPath,
-    );
-    if (brResult.exitCode == 0) {
-      branches = (brResult.stdout as String)
-          .split('\n')
-          .map((b) => b.trim())
-          .where((b) => b.startsWith('origin/') && !b.contains('HEAD'))
-          .map((b) => b.replaceFirst('origin/', ''))
-          .where((b) => b != widget.currentBranch)
-          .toSet()
-          .toList()
-        ..sort();
-    }
-
-    String base = 'main';
-    if (branches.contains('main')) {
-      base = 'main';
-    } else if (branches.contains('master')) {
-      base = 'master';
-    } else if (branches.contains('dev')) {
-      base = 'dev';
-    }
+    final (:branches, :base) =
+        await PullRequestService.bases(widget.repoPath, widget.currentBranch);
 
     final noChanges = await _checkDiffFor(base);
 
@@ -140,18 +133,32 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
     }
   }
 
-  Future<bool> _checkDiffFor(String base) async {
-    await runGit(
-      ['fetch', 'origin', base, '--quiet'],
-      workingDir: widget.repoPath,
-    );
-    if (!mounted) return false;
-    final result = await runGit(
-      ['rev-list', '--count', 'origin/$base..HEAD'],
-      workingDir: widget.repoPath,
-    );
-    final count = int.tryParse((result.stdout as String).trim()) ?? 0;
-    return count == 0;
+  /// Not when it is unknown: `gh` then says what is wrong.
+  Future<bool> _checkDiffFor(String base) async =>
+      await PullRequestService.countNew(widget.repoPath, base) == 0;
+
+  Future<void> _changeBase(String base) async {
+    setState(() {
+      _baseBranch = base;
+      _noChanges = false;
+    });
+    try {
+      final noChanges = await _checkDiffFor(base);
+      // Another base may have been chosen meanwhile.
+      if (mounted && _baseBranch == base) {
+        setState(() => _noChanges = noChanges);
+      }
+    } catch (e) {
+      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
+    }
+  }
+
+  Future<void> _openPr(String url) async {
+    try {
+      await GitBranchService.openInBrowser(url);
+    } catch (e) {
+      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
+    }
   }
 
   void _addLine(String line) {
@@ -169,7 +176,28 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
     });
   }
 
+  /// `gh` makes the pull request from the branch that is checked out: throws when
+  /// that is not the one on screen.
+  Future<void> _requireShownBranch() =>
+      GitBranchService.requireHead(widget.repoPath, widget.currentBranch);
+
   Future<void> _createPR() async {
+    try {
+      await _pushAndCreate();
+    } catch (e) {
+      _stop(e);
+    }
+  }
+
+  /// [error] ended the run: say why and unlock the dialog.
+  void _stop(Object error) {
+    if (!mounted) return;
+    _addLine('\x1B[0;31m[-] ${gitErrorText(context.l10n, error)}\x1B[0m');
+    setState(() => _running = false);
+    context.setDialogRunning(false);
+  }
+
+  Future<void> _pushAndCreate() async {
     final title = _titleController.text.trim();
     if (title.isEmpty) return;
 
@@ -230,26 +258,20 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
       context.setDialogRunning(true);
     }
 
+    await _requireShownBranch();
+    if (!mounted) return;
+
     // Push first
     _addLine(
         '\x1B[0;33m[~] Pushing ${widget.currentBranch} to origin...\x1B[0m');
     final push = await startGit(
-      ['push', '-u', 'origin', widget.currentBranch],
+      GitBranchService.publishArgs(widget.currentBranch),
       workingDir: widget.repoPath,
+      shell: false,
     );
-    push.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
+    final pushExit = await followProcess(push, (line) {
       if (mounted) _addLine(line);
     });
-    push.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-      if (mounted) _addLine(line);
-    });
-    final pushExit = await push.exitCode;
     if (pushExit != 0) {
       if (mounted) {
         _addLine('\x1B[0;31m[-] Push failed\x1B[0m');
@@ -258,8 +280,14 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
       }
       return;
     }
+    await GitBranchService.rememberPublished(
+      widget.repoPath,
+      widget.currentBranch,
+    );
 
-    // Create PR
+    // Create PR. The push may have taken a while.
+    await _requireShownBranch();
+    if (!mounted) return;
     _addLine('\x1B[0;33m[~] Creating pull request...\x1B[0m');
     final args = [
       'pr',
@@ -283,30 +311,12 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
           ? {'GH_TOKEN': _token!}
           : null,
     );
-    pr.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-      if (mounted) {
-        _addLine(line);
-        if (line.startsWith('http')) {
-          setState(() => _prUrl = line.trim());
-        }
-      }
+    final prExit = await followProcess(pr, (line) {
+      if (!mounted) return;
+      _addLine(line);
+      final url = PullRequestService.urlIn(line);
+      if (url != null) setState(() => _prUrl = url);
     });
-    pr.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-      if (mounted) {
-        _addLine(line);
-        final urlMatch = RegExp(r'https://\S+').firstMatch(line);
-        if (urlMatch != null) {
-          setState(() => _prUrl = urlMatch.group(0));
-        }
-      }
-    });
-    final prExit = await pr.exitCode;
 
     if (!mounted) return;
     if (prExit == 0) {
@@ -349,6 +359,8 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
           children: [
             if (_loading)
               const Center(child: CircularProgressIndicator())
+            else if (_loadError != null)
+              Text(_loadError!, style: const TextStyle(color: Colors.red))
             else if (!_ghInstalled)
               Column(
                 children: [
@@ -419,14 +431,8 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
                         .toList(),
                     onChanged: (_running || _done)
                         ? null
-                        : (v) async {
-                            if (v != null) {
-                              setState(() => _baseBranch = v);
-                              final noChanges = await _checkDiffFor(v);
-                              if (mounted) {
-                                setState(() => _noChanges = noChanges);
-                              }
-                            }
+                        : (v) {
+                            if (v != null) _changeBase(v);
                           },
                   ),
                   const SizedBox(width: AppSpacing.md),
@@ -518,15 +524,7 @@ class _RepoCreatePRDialogState extends State<RepoCreatePRDialog> {
                       if (_prUrl != null) ...[
                         const SizedBox(width: AppSpacing.md),
                         FilledButton.tonalIcon(
-                          onPressed: () => Process.run(
-                            Platform.isMacOS
-                                ? 'open'
-                                : Platform.isWindows
-                                    ? 'start'
-                                    : 'xdg-open',
-                            [_prUrl!],
-                            runInShell: true,
-                          ),
+                          onPressed: () => _openPr(_prUrl!),
                           icon: const Icon(Icons.open_in_new,
                               size: AppIconSize.md),
                           label: Text(context.l10n.prViewInBrowser),

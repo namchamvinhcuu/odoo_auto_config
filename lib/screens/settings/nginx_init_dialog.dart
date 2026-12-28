@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
+import 'package:odoo_auto_config/services/new_folder.dart';
 import 'package:odoo_auto_config/services/nginx_service.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
 import 'package:odoo_auto_config/widgets/log_output.dart';
@@ -42,15 +43,15 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
       _installingMkcert = true;
       _logLines.clear();
     });
-    final exitCode = await NginxService.installMkcert((line) {
+    context.setDialogRunning(true);
+    await NginxService.installMkcert((line) {
       if (mounted) setState(() => _logLines.add(line));
     });
-    if (mounted) {
-      setState(() => _installingMkcert = false);
-      if (exitCode == 0) {
-        await _checkMkcert();
-      }
-    }
+    if (!mounted) return;
+    setState(() => _installingMkcert = false);
+    context.setDialogRunning(false);
+    // Also after a failure: mkcert may be there, and only its CA is not.
+    await _checkMkcert();
   }
 
   Future<void> _pickBaseDir() async {
@@ -62,16 +63,26 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
       path = await FilePicker.platform
           .getDirectoryPath(dialogTitle: context.l10n.nginxInitBaseDir);
     }
-    if (path != null) setState(() => _baseDir = path!);
+    if (path != null && mounted) setState(() => _baseDir = path!);
   }
 
   bool get _isValid =>
       _baseDir.isNotEmpty &&
       _folderNameController.text.trim().isNotEmpty &&
-      _domainController.text.trim().isNotEmpty;
+      _domain.isNotEmpty;
+
+  /// Without the leading dot that the suffix field has.
+  String get _domain =>
+      _domainController.text.trim().replaceFirst(RegExp(r'^\.+'), '');
 
   Future<void> _create() async {
     if (!_isValid) return;
+    if (!NewFolder.isValidName(_folderNameController.text.trim())) {
+      setState(() =>
+          _logLines.add('[ERROR] ${context.l10n.folderNameInvalid}'));
+      return;
+    }
+    final domain = _domain;
     setState(() {
       _creating = true;
       _logLines.clear();
@@ -82,7 +93,7 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
       final projectDir = await NginxService.initProject(
         baseDir: _baseDir,
         folderName: _folderNameController.text.trim(),
-        domain: _domainController.text.trim(),
+        domain: domain,
         onOutput: (line) {
           if (mounted) setState(() => _logLines.add(line));
         },
@@ -95,16 +106,23 @@ class _NginxInitDialogState extends State<NginxInitDialog> {
         });
         context.setDialogRunning(false);
         final confDir = p.join(projectDir, 'conf.d');
-        widget.onCreated(confDir, _domainController.text.trim());
+        widget.onCreated(confDir, domain);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(context.l10n.nginxInitSuccess(projectDir))),
         );
       }
     } catch (e) {
+      debugPrint('[NginxInitDialog] create failed: $e');
       if (mounted) {
+        final l10n = context.l10n;
         setState(() {
           _creating = false;
-          _logLines.add('[ERROR] $e');
+          if (e is FolderTakenException) {
+            _logLines.add('[ERROR] ${l10n.folderTaken(e.path)}');
+            _logLines.add(l10n.folderTakenUse(l10n.nginxImport));
+          } else {
+            _logLines.add('[ERROR] $e');
+          }
         });
         context.setDialogRunning(false);
       }
