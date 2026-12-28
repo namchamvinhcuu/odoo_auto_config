@@ -2057,6 +2057,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get publishModulesSelect => 'Publish할 모듈 선택';
 
   @override
+  String get publishModulesUnfinished => '완료되지 않음: 다시 게시하세요';
+
+  @override
+  String get publishModulesOtherRepo => '이 폴더는 이미 별도의 git 저장소입니다';
+
+  @override
   String get publishModulesPublish => 'Publish';
 
   @override

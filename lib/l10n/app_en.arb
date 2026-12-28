@@ -811,6 +811,8 @@
   "publishModulesFailed": "Failed to publish {name}: {error}",
   "@publishModulesFailed": { "placeholders": { "name": { "type": "String" }, "error": { "type": "String" } } },
   "publishModulesSelect": "Select modules to publish",
+  "publishModulesUnfinished": "Unfinished: publish it again",
+  "publishModulesOtherRepo": "this folder already is a git repository of its own",
   "publishModulesPublish": "Publish",
   "publishModulesCreatingRepo": "Creating repo: {name}",
   "@publishModulesCreatingRepo": { "placeholders": { "name": { "type": "String" } } },

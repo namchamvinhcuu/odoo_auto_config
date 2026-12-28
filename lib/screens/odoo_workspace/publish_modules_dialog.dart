@@ -6,6 +6,7 @@ import 'package:odoo_auto_config/constants/app_constants.dart';
 import 'package:odoo_auto_config/l10n/l10n_extension.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
 import 'package:odoo_auto_config/services/github_api.dart';
+import 'package:odoo_auto_config/services/module_publish_service.dart';
 import 'package:odoo_auto_config/services/git_token_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 
@@ -177,6 +178,9 @@ class PublishModulesDialog extends StatefulWidget {
 
 class _PublishModulesDialogState extends State<PublishModulesDialog> {
   List<String> _modules = [];
+
+  /// Modules whose last publish did not get through.
+  Set<String> _unfinished = {};
   final Set<String> _selected = {};
   bool _scanning = true;
   bool _publishing = false;
@@ -252,20 +256,23 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
         return;
       }
 
-      // Scan addons/ for dirs WITHOUT .git
+      // Scan addons/ for dirs WITHOUT .git, or with an unfinished publish
       final addonsDir =
           Directory(p.join(widget.projectPath, 'addons'));
       final modules = <String>[];
+      final unfinished = <String>{};
       if (await addonsDir.exists()) {
         await for (final entity in addonsDir.list()) {
           if (entity is Directory) {
             final name = p.basename(entity.path);
             if (name.startsWith('.')) continue;
-            final gitDir = Directory(p.join(entity.path, '.git'));
             try {
-              if (!await gitDir.exists()) {
-                modules.add(name);
-              }
+              final state = await ModulePublishService.stateOf(
+                entity.path,
+                _remoteUrl(name),
+              );
+              if (state != ModuleGitState.other) modules.add(name);
+              if (state == ModuleGitState.unfinished) unfinished.add(name);
             } on FileSystemException catch (e) {
               // One folder the user cannot enter must not hide the rest.
               debugPrint('[PublishModules] skipped ${entity.path}: $e');
@@ -278,6 +285,7 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
 
       setState(() {
         _modules = modules;
+        _unfinished = unfinished;
         _scanning = false;
       });
     } catch (e) {
@@ -288,6 +296,8 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
       });
     }
   }
+
+  String _remoteUrl(String name) => 'https://github.com/$_gitOrg/$name.git';
 
   void _addLog(String text, {Color color = Colors.white70}) {
     if (!mounted) return;
@@ -332,6 +342,17 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
           color: Colors.cyan);
 
       try {
+        // Again: the list may be old.
+        final state =
+            await ModulePublishService.stateOf(modulePath, _remoteUrl(name));
+        if (state == ModuleGitState.other) {
+          _addLog(
+            l10n.publishModulesFailed(name, l10n.publishModulesOtherRepo),
+            color: Colors.red,
+          );
+          continue;
+        }
+
         // 1. Create .gitignore if missing
         final gitignoreFile = File(p.join(modulePath, '.gitignore'));
         if (!await gitignoreFile.exists()) {
@@ -379,13 +400,13 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
         // .git/config and printed in the log below) nor into argv: only the
         // `push` gets it, through its environment (GitTokenService.authEnv).
         // `label` is what is logged.
-        final remoteUrl = 'https://github.com/$_gitOrg/$name.git';
+        final remoteUrl = _remoteUrl(name);
         final commands = <({String label, List<String> args, bool auth})>[
           (label: 'git init', args: ['init'], auth: false),
           (label: 'git add -A', args: ['add', '-A'], auth: false),
           (
-            label: "git commit -m 'Initial commit'",
-            args: ['commit', '-m', 'Initial commit'],
+            label: "git commit -m '${ModulePublishService.commitMessage}'",
+            args: ['commit', '-m', ModulePublishService.commitMessage],
             auth: false,
           ),
           (
@@ -407,17 +428,24 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
 
         var success = true;
         for (final cmd in commands) {
+          if (cmd.args.first == 'commit' &&
+              await ModulePublishService.nothingToCommit(modulePath)) {
+            continue;
+          }
           final r = await runGit(
             cmd.args,
             workingDir: modulePath,
             environment: cmd.auth ? GitTokenService.authEnv(_gitToken) : null,
           );
           if (r.exitCode != 0) {
-            final stderr =
-                (r.stderr as String).replaceAll(_gitToken, '***').trimRight();
+            // `git commit` gives its reason on stdout.
+            final output = [r.stderr as String, r.stdout as String]
+                .map((s) => s.replaceAll(_gitToken, '***').trimRight())
+                .where((s) => s.isNotEmpty)
+                .join('\n');
             // remote add fails if already exists — skip
             if (cmd.args.first == 'remote' &&
-                stderr.contains('already exists')) {
+                output.contains('already exists')) {
               _addLog('  [!] Remote origin already exists, updating...',
                   color: Colors.orange);
               // Also scrubs a token an older version embedded in this URL.
@@ -428,8 +456,8 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
               continue;
             }
             _addLog('  [\u2717] ${cmd.label}', color: Colors.red);
-            if (stderr.isNotEmpty) {
-              _addLog('      $stderr', color: Colors.red);
+            if (output.isNotEmpty) {
+              _addLog('      $output', color: Colors.red);
             }
             success = false;
             break;
@@ -439,6 +467,8 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
         }
 
         if (success) {
+          _selected.remove(name);
+          _unfinished.remove(name);
           _addLog(
             l10n.publishModulesSuccess(name),
             color: Colors.greenAccent,
@@ -452,7 +482,10 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
       }
     }
 
-    _addLog('\nDone.', color: Colors.white);
+    // What is still selected did not get through.
+    _selected.isEmpty
+        ? _addLog('\nDone.', color: Colors.white)
+        : _addLog('\n[\u2717] ${_selected.join(', ')}', color: Colors.red);
     if (mounted) {
       setState(() => _publishing = false);
       context.setDialogRunning(false);
@@ -559,6 +592,10 @@ class _PublishModulesDialogState extends State<PublishModulesDialog> {
                                         fontFamily: 'monospace',
                                       ),
                                     ),
+                                    subtitle: _unfinished.contains(name)
+                                        ? Text(context
+                                            .l10n.publishModulesUnfinished)
+                                        : null,
                                     onTap: () {
                                       setState(() {
                                         if (checked) {

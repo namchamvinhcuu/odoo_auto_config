@@ -2099,6 +2099,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get publishModulesSelect => 'Select modules to publish';
 
   @override
+  String get publishModulesUnfinished => 'Unfinished: publish it again';
+
+  @override
+  String get publishModulesOtherRepo =>
+      'this folder already is a git repository of its own';
+
+  @override
   String get publishModulesPublish => 'Publish';
 
   @override

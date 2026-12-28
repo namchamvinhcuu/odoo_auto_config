@@ -2088,6 +2088,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get publishModulesSelect => 'Chọn module để publish';
 
   @override
+  String get publishModulesUnfinished => 'Chưa xong: hãy publish lại';
+
+  @override
+  String get publishModulesOtherRepo => 'thư mục này đã là một git repo riêng';
+
+  @override
   String get publishModulesPublish => 'Publish';
 
   @override

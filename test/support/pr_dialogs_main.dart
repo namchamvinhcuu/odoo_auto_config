@@ -2,10 +2,13 @@
 // request, với một `gh` giả đứng đầu PATH. `gh` thật sẽ tạo pull request thật, nên file
 // này dừng ngay nếu không được mở từ đó.
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odoo_auto_config/screens/odoo_workspace/repo_create_pr_dialog.dart';
 import 'package:odoo_auto_config/screens/other_projects/create_pr_dialog.dart';
+import 'package:path/path.dart' as p;
 
 import 'fake_gh.dart';
 import 'folders.dart';
@@ -14,6 +17,8 @@ import 'git_remote.dart';
 import 'git_repo.dart';
 import 'widget_io.dart';
 
+// Mọi test phải nằm trong một trong hai group dưới đây: `pr_dialogs_test.dart` chạy từng
+// group theo tên, test ở ngoài không bao giờ chạy. Group mới cần một dòng ở đó.
 void main() {
   requireFakeGh();
 
@@ -48,11 +53,233 @@ void main() {
           expect(ghPrCalls(), [
             'pr create --base main --title work --body Merge `work` into `main`',
           ]);
-          // Dialog không chờ output của gh, nên nó có thể tới sau dòng này.
-          expect(gitLog(tester), contains('[+] Pull request created!'));
+          expect(gitLog(tester).last, '[+] Pull request created!');
           expect(gitLog(tester), isNot(contains(startsWith('[-]'))));
         });
       });
+
+      /// Địa chỉ mà nút "View in Browser" mở, qua một trình duyệt giả.
+      Future<String> openedUrl(WidgetTester tester) async {
+        final log = File(p.join(fakeGhRoot, 'browser.log'));
+        if (log.existsSync()) log.deleteSync();
+        for (final program in ['xdg-open', 'open']) {
+          writeScript(p.join(fakeGhRoot, 'bin', program),
+              "echo \"\$*\" > '${log.path}'");
+        }
+        await tester.tap(find.text('View in Browser'));
+        await pumpUntil(tester, 'trình duyệt',
+            () => log.existsSync() && log.readAsStringSync().endsWith('\n'));
+        return log.readAsStringSync().trim();
+      }
+
+      bool canCreate(WidgetTester tester) => tester
+          .widget<ButtonStyleButton>(find.ancestor(
+              of: find.text('Create Pull Request'),
+              matching: find.bySubtype<ButtonStyleButton>()))
+          .enabled;
+
+      for (final stream in [1, 2]) {
+        testWidgets('a url that comes late is still there (stream $stream)',
+            (tester) async {
+          await tester.runAsync(() async {
+            await open(tester);
+            ghAnswers('(sleep 0.4; printf https://github.com/o/r/pull/12 '
+                '>&$stream) &');
+            await create(tester);
+            expect(
+                gitLog(tester),
+                containsAllInOrder([
+                  'https://github.com/o/r/pull/12',
+                  '[+] Pull request created!',
+                ]));
+            expect(canCreate(tester), isFalse);
+            expect(await openedUrl(tester), 'https://github.com/o/r/pull/12');
+            await closeGitDialog(tester);
+          });
+        });
+      }
+
+      testWidgets('a pull request that already exists', (tester) async {
+        await tester.runAsync(() async {
+          await open(tester);
+          ghAnswers('''
+echo 'a pull request for branch "work" into branch "main" already exists:' >&2
+echo 'https://github.com/o/r/pull/7' >&2
+exit 1''');
+          await create(tester);
+          expect(
+              gitLog(tester),
+              containsAllInOrder([
+                contains('already exists:'),
+                'https://github.com/o/r/pull/7',
+                contains('PR already exists. New commits have been pushed.'),
+              ]));
+          expect(gitLog(tester), isNot(contains(startsWith('[-]'))));
+          expect(canCreate(tester), isFalse);
+          expect(await openedUrl(tester), 'https://github.com/o/r/pull/7');
+          await closeGitDialog(tester);
+        });
+      });
+
+      // Regression test cho bug B-M6: link trong lời từ chối thành "đã có pull request".
+      testWidgets('a refusal with a link in it is a failure', (tester) async {
+        await tester.runAsync(() async {
+          await open(tester);
+          const refusal =
+              'HTTP 401: Bad credentials (https://api.github.com/graphql)';
+          ghAnswers("echo '$refusal' >&2; exit 1");
+          await create(tester);
+          expect(gitLog(tester).reversed.take(2),
+              ['[-] Failed to create pull request', refusal]);
+          expect(find.text('View in Browser'), findsNothing);
+          expect(find.text('Created'), findsNothing);
+
+          ghAnswers('echo https://github.com/o/r/pull/8');
+          await create(tester);
+          expect(ghPrCalls(), hasLength(2));
+          expect(gitLog(tester).last, '[+] Pull request created!');
+          expect(await openedUrl(tester), 'https://github.com/o/r/pull/8');
+          await closeGitDialog(tester);
+        });
+      });
+
+      testWidgets('all output of gh comes before the result', (tester) async {
+        await tester.runAsync(() async {
+          await open(tester);
+          ghAnswers("(sleep 0.4; printf 'late \\377' >&2) & exit 1");
+          await create(tester);
+          expect(gitLog(tester).reversed.take(2),
+              ['[-] Failed to create pull request', lateLine]);
+        });
+      });
+
+      testWidgets('without main, the default branch of origin is the base',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRemote.withBranches();
+          await repo.run(['push', '-q', 'origin', 'main:17.0', 'main:18.0']);
+          await repo.dropOnRemote('main');
+          await repo.dropOnRemote('dev');
+          await repo.run(['fetch', '-q', '--prune']);
+          await repo.run([
+            'symbolic-ref', 'refs/remotes/origin/HEAD', //
+            'refs/remotes/origin/18.0',
+          ]);
+          await repo.run(['checkout', '-q', 'work']);
+          await openGitDialog(tester, dialog(repo.root));
+          expect(find.text('There are no changes.'), findsNothing);
+          await create(tester);
+          expect(ghPrCalls().single, startsWith('pr create --base 18.0 '));
+        });
+      });
+
+      testWidgets('a shallow clone: all bases, and it is not "no changes"',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRemote.withBranches();
+          final clone =
+              await repo.cloneOrigin(['--depth', '1', '--branch', 'work']);
+          await openGitDialog(tester, dialog(clone));
+          expect(find.text('There are no changes.'), findsNothing);
+          expect(
+              tester
+                  .widget<DropdownButton<String>>(
+                      find.byType(DropdownButton<String>))
+                  .items!
+                  .map((item) => item.value),
+              ['dev', 'main']);
+          await create(tester);
+          expect(ghPrCalls().single, startsWith('pr create --base main '));
+        });
+      });
+
+      Future<void> choose(WidgetTester tester, String base) async {
+        await tapAndSettle(tester, find.byType(DropdownButton<String>));
+        await tapAndSettle(tester, find.text(base).last);
+      }
+
+      testWidgets('a slow answer for the previous base is dropped',
+          (tester) async {
+        await tester.runAsync(() async {
+          final repo = await GitRemote.withBranches();
+          await repo.run(['checkout', '-q', 'work']);
+          // `same` có mọi commit của `work`.
+          await repo.run(['push', '-q', 'origin', 'work:same']);
+          await openGitDialog(tester, dialog(repo.root));
+          final noChanges = find.text('There are no changes.');
+          expect(noChanges, findsNothing);
+          await choose(tester, 'same');
+          await pumpUntil(tester, 'không có gì mới',
+              () => noChanges.evaluate().isNotEmpty);
+
+          String file(String name) => p.join(repo.temp, name);
+          repo.beforeGit('''
+case "\$*" in
+  fetch*same*) while [ ! -e '${file('go')}' ]; do sleep 0.02; done ;;
+  rev-list*dev*) '${repo.git}' "\$@"; : > '${file('dev')}'; exit 0 ;;
+  rev-list*same*) '${repo.git}' "\$@"; : > '${file('same')}'; exit 0 ;;
+esac''');
+          await choose(tester, 'dev');
+          // Dòng chữ mất ngay khi chọn; câu trả lời này không được lẫn với câu sau.
+          await pumpUntil(tester, 'câu trả lời đầu tiên cho dev',
+              () => File(file('dev')).existsSync());
+          File(file('dev')).deleteSync();
+          expect(noChanges, findsNothing);
+
+          await choose(tester, 'same');
+          await choose(tester, 'dev');
+          await pumpUntil(tester, 'câu trả lời cho dev',
+              () => File(file('dev')).existsSync());
+          fill(repo.temp, {'go': ''});
+          await pumpUntil(tester, 'câu trả lời cho same',
+              () => File(file('same')).existsSync());
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          await tester.pump();
+          expect(noChanges, findsNothing);
+          await create(tester);
+          expect(ghPrCalls().single, startsWith('pr create --base dev '));
+        });
+      });
+
+      testWidgets('an error while the base changes is shown', (tester) async {
+        await tester.runAsync(() async {
+          final repo = await open(tester);
+          final back = takeAway(repo.root);
+          await choose(tester, 'dev');
+          await pumpUntil(tester, 'lỗi', () => gitLog(tester).isNotEmpty);
+          expect(gitLog(tester), [allOf(startsWith('[-] '), noFolder())]);
+          back();
+          await create(tester);
+          expect(ghPrCalls().single, startsWith('pr create --base dev '));
+          await closeGitDialog(tester);
+        });
+      });
+
+      if (name == 'RepoCreatePRDialog') {
+        for (final folder in ['addons', 'addons/group', 'addons/group/sub']) {
+          testWidgets('the token of the nearest script above $folder/repo',
+              (tester) async {
+            await tester.runAsync(() async {
+              final repo = await GitRemote.withBranches();
+              final path = p.join(repo.temp, 'project', folder, 'repo');
+              await repo.run([
+                'clone', '-q', '--branch', 'work', repo.remotePath(), path, //
+              ]);
+              fill(repo.temp, {
+                'git-repositories.sh': 'TOKEN="fake-far"\n',
+                'project/git-repositories.sh': 'TOKEN="fake-near"\n',
+              });
+              // Chưa `gh auth login`, nên app phải đưa token.
+              ghAnswers('''
+[ "\$1" != auth ] || exit 1
+[ "\$1" != pr ] || echo "token=\$GH_TOKEN"''');
+              await openGitDialog(tester, dialog(path));
+              await create(tester);
+              expect(gitLog(tester), contains('token=fake-near'));
+            });
+          });
+        }
+      }
 
       testWidgets('in a clone of one branch, git then knows it is on origin',
           (tester) async {
@@ -219,7 +446,7 @@ void main() {
       });
 
       for (final (command, gone) in [
-        ('branch', true), // lúc đang mở
+        ('for-each-ref', true), // lúc đang mở
         ('status', true),
         ('symbolic-ref', false),
         ('push', false),
@@ -232,7 +459,7 @@ void main() {
             await repo.run(['checkout', '-q', 'work']);
             await repo.commit({'b': '1\n'});
             final HeldGit git;
-            if (command == 'branch') {
+            if (command == 'for-each-ref') {
               git = repo.hold(command);
               await startGitDialog(tester, dialog(repo.root));
             } else {

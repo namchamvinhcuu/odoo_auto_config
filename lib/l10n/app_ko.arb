@@ -671,6 +671,8 @@
   "publishModulesSuccess": "{name} publish 성공",
   "publishModulesFailed": "{name} publish 실패: {error}",
   "publishModulesSelect": "Publish할 모듈 선택",
+  "publishModulesUnfinished": "완료되지 않음: 다시 게시하세요",
+  "publishModulesOtherRepo": "이 폴더는 이미 별도의 git 저장소입니다",
   "publishModulesPublish": "Publish",
   "publishModulesCreatingRepo": "저장소 생성 중: {name}",
 

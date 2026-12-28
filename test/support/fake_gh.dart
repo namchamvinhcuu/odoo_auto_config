@@ -11,10 +11,10 @@ import 'package:path/path.dart' as p;
 
 import 'folders.dart';
 
-/// Chạy `support/[file]`, nơi có đúng [rows] test. [script] là phần trả lời của `gh`;
-/// `$root` trong đó là thư mục tạm mà [requireFakeGh] trả về.
+/// Chạy `support/[file]`, nơi có đúng [rows] test, hoặc chỉ [group] của nó. [script] là phần trả lời của `gh`;
+/// `$root` trong đó là thư mục tạm [fakeGhRoot]. Một test thay nó bằng [ghAnswers].
 Future<void> runWithFakeGh(String file,
-    {required int rows, required String script}) async {
+    {required int rows, required String script, String? group}) async {
   final temp = Directory.systemTemp.createTempSync('fake_gh_');
   addTearDown(() => temp.deleteSync(recursive: true));
   final root = temp.resolveSymbolicLinksSync();
@@ -22,6 +22,7 @@ Future<void> runWithFakeGh(String file,
   writeScript(p.join(root, 'bin', 'gh'), '''
 root='$root'
 echo "\$*" >> "\$root/gh.log"
+[ ! -e "\$root/answers.sh" ] || { . "\$root/answers.sh"; exit; }
 $script''');
   final flutter = await Process.start(
     p.join(Platform.environment['FLUTTER_ROOT']!, 'bin', 'flutter'),
@@ -31,6 +32,7 @@ $script''');
       '--no-pub',
       '--reporter',
       'expanded',
+      if (group != null) ...['--name', '^$group '],
       p.join('test', 'support', file),
     ],
     environment: {
@@ -75,6 +77,11 @@ List<String> ghPrCalls() => _log.existsSync()
       ]
     : [];
 
+final _answers = File(p.join(fakeGhRoot, 'answers.sh'));
+
+/// Từ giờ tới hết test, `gh` trả lời bằng [script].
+void ghAnswers(String script) => _answers.writeAsStringSync(script);
+
 /// Gọi trong `main`: mỗi test dừng ngay nếu app sẽ gặp `gh` thật hay config thật.
 void requireFakeGh() {
   setUp(() async {
@@ -89,7 +96,9 @@ void requireFakeGh() {
     if ((found.stdout as String).trim() != p.join(fakeGhRoot, 'bin', 'gh')) {
       throw StateError('gh thật: ${found.stdout}');
     }
-    if (_log.existsSync()) _log.deleteSync();
+    for (final file in [_log, _answers]) {
+      if (file.existsSync()) file.deleteSync();
+    }
   });
   tearDown(() => IOOverrides.global = null);
 }

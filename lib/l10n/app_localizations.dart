@@ -3664,6 +3664,18 @@ abstract class AppLocalizations {
   /// **'Select modules to publish'**
   String get publishModulesSelect;
 
+  /// No description provided for @publishModulesUnfinished.
+  ///
+  /// In en, this message translates to:
+  /// **'Unfinished: publish it again'**
+  String get publishModulesUnfinished;
+
+  /// No description provided for @publishModulesOtherRepo.
+  ///
+  /// In en, this message translates to:
+  /// **'this folder already is a git repository of its own'**
+  String get publishModulesOtherRepo;
+
   /// No description provided for @publishModulesPublish.
   ///
   /// In en, this message translates to:

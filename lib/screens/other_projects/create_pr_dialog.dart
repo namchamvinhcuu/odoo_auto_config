@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -9,6 +8,7 @@ import 'package:odoo_auto_config/screens/home_screen.dart';
 import 'package:odoo_auto_config/services/git_branch_service.dart';
 import 'package:odoo_auto_config/services/git_process.dart';
 import 'package:odoo_auto_config/services/platform_service.dart';
+import 'package:odoo_auto_config/services/pull_request_service.dart';
 import 'package:odoo_auto_config/services/storage_service.dart';
 import 'simple_git_commit_dialog.dart';
 import 'package:odoo_auto_config/widgets/git_error_text.dart';
@@ -89,33 +89,8 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
     }
     final authed = ghNativeAuth || token != null;
 
-    // Load remote branches
-    List<String> branches = [];
-    final brResult = await runGit(
-      ['branch', '-r', '--format=%(refname:short)'],
-      workingDir: widget.projectPath,
-    );
-    if (brResult.exitCode == 0) {
-      branches = (brResult.stdout as String)
-          .split('\n')
-          .map((b) => b.trim())
-          .where((b) => b.startsWith('origin/') && !b.contains('HEAD'))
-          .map((b) => b.replaceFirst('origin/', ''))
-          .where((b) => b != widget.currentBranch)
-          .toSet()
-          .toList()
-        ..sort();
-    }
-
-    // Detect default base branch
-    String base = 'main';
-    if (branches.contains('main')) {
-      base = 'main';
-    } else if (branches.contains('master')) {
-      base = 'master';
-    } else if (branches.contains('dev')) {
-      base = 'dev';
-    }
+    final (:branches, :base) =
+        await PullRequestService.bases(widget.projectPath, widget.currentBranch);
 
     // Check diff before showing form
     final noChanges = await _checkDiffFor(base);
@@ -134,20 +109,24 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
     }
   }
 
-  Future<bool> _checkDiffFor(String base) async {
-    await runGit(
-      ['fetch', 'origin', base, '--quiet'],
-      workingDir: widget.projectPath,
-      shell: false,
-    );
-    if (!mounted) return false;
-    final result = await runGit(
-      ['rev-list', '--count', 'origin/$base..HEAD'],
-      workingDir: widget.projectPath,
-      shell: false,
-    );
-    final count = int.tryParse((result.stdout as String).trim()) ?? 0;
-    return count == 0;
+  /// Not when it is unknown: `gh` then says what is wrong.
+  Future<bool> _checkDiffFor(String base) async =>
+      await PullRequestService.countNew(widget.projectPath, base) == 0;
+
+  Future<void> _changeBase(String base) async {
+    setState(() {
+      _baseBranch = base;
+      _noChanges = false;
+    });
+    try {
+      final noChanges = await _checkDiffFor(base);
+      // Another base may have been chosen meanwhile.
+      if (mounted && _baseBranch == base) {
+        setState(() => _noChanges = noChanges);
+      }
+    } catch (e) {
+      if (mounted) _addLine('\x1B[0;31m[-] $e\x1B[0m');
+    }
   }
 
   void _addLine(String line) {
@@ -301,32 +280,12 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
           ? {'GH_TOKEN': _token!}
           : null,
     );
-    pr.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (mounted) {
-            _addLine(line);
-            if (line.startsWith('http')) {
-              setState(() => _prUrl = line.trim());
-            }
-          }
-        });
-    pr.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (mounted) {
-            _addLine(line);
-            // Capture PR URL from "already exists" error
-            final urlMatch =
-                RegExp(r'https://\S+').firstMatch(line);
-            if (urlMatch != null) {
-              setState(() => _prUrl = urlMatch.group(0));
-            }
-          }
-        });
-    final prExit = await pr.exitCode;
+    final prExit = await followProcess(pr, (line) {
+      if (!mounted) return;
+      _addLine(line);
+      final url = PullRequestService.urlIn(line);
+      if (url != null) setState(() => _prUrl = url);
+    });
 
     if (!mounted) return;
     if (prExit == 0) {
@@ -443,14 +402,8 @@ class _CreatePRDialogState extends State<CreatePRDialog> {
                         .toList(),
                     onChanged: (_running || _done)
                         ? null
-                        : (v) async {
-                            if (v != null) {
-                              setState(() => _baseBranch = v);
-                              final noChanges = await _checkDiffFor(v);
-                              if (mounted) {
-                                setState(() => _noChanges = noChanges);
-                              }
-                            }
+                        : (v) {
+                            if (v != null) _changeBase(v);
                           },
                   ),
                   const SizedBox(width: AppSpacing.md),

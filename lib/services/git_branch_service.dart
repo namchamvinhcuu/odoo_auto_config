@@ -132,7 +132,7 @@ class GitBranchService {
     }
   }
 
-  static Future<bool> _isShallow(String workingDir) async {
+  static Future<bool> isShallow(String workingDir) async {
     final result = await runGit(
       ['rev-parse', '--is-shallow-repository'],
       workingDir: workingDir,
@@ -186,7 +186,7 @@ class GitBranchService {
     final refspecs = await _fetchRefspecs(workingDir);
     if (refspecs.isEmpty) return;
     var all = refspecs.any((refspec) => _same(refspec, _allBranches));
-    if (!all && !await _isShallow(workingDir)) {
+    if (!all && !await isShallow(workingDir)) {
       // Git refuses every fetch once two sources have the same target. That can
       // only happen when one is stored under another name than its own. Pull
       // requests are usually kept as origin/pr/<number>, which no branch is called.
@@ -524,7 +524,7 @@ class GitBranchService {
       behindRemote: divergence.behind,
       aheadRemote: divergence.ahead,
       hasUpstream: divergence.hasUpstream,
-      onlyClonedBranch: await _isShallow(workingDir) &&
+      onlyClonedBranch: await isShallow(workingDir) &&
           !(await _fetchRefspecs(workingDir))
               .any((refspec) => _same(refspec, _allBranches)),
     );
@@ -1177,6 +1177,7 @@ class GitBranchService {
         (m) => 'https://${m[1]}/${m[2]}',
       );
     }
+    url = withoutUserInfo(url);
     // Remove trailing .git
     if (url.endsWith('.git')) {
       url = url.substring(0, url.length - 4);

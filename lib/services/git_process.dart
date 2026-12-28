@@ -37,6 +37,14 @@ const Map<String, String> kGitEnvironment = {
 /// Never add it to [kGitEnvironment]: other commands use patterns like `:/`.
 const Map<String, String> kLiteralPathspecs = {'GIT_LITERAL_PATHSPECS': '1'};
 
+/// [text] with the user and password taken out of its http(s) addresses. An older
+/// version of the app stored the token in the remote URL, and git repeats that one
+/// in some messages.
+String withoutUserInfo(String text) => text.replaceAllMapped(
+      RegExp(r'(https?://)[^/\s]*@'),
+      (m) => m[1]!,
+    );
+
 /// Run a git command on exactly one [file] that `git status` listed, given
 /// relative to [root].
 ///
@@ -88,7 +96,8 @@ Future<int> runGitWithInput(
 
 /// Hand over the output of [process] line by line. Returns the exit code only
 /// once all of it was handed over: a result line written right after
-/// `process.exitCode` can come before the last lines, or miss them.
+/// `process.exitCode` can come before the last lines, or miss them. Secrets in
+/// addresses are taken out, see [withoutUserInfo].
 Future<int> followProcess(
   Process process,
   void Function(String line) onOutput,
@@ -96,7 +105,7 @@ Future<int> followProcess(
   Future<void> read(Stream<List<int>> stream) => stream
       .transform(const Utf8Decoder(allowMalformed: true))
       .transform(const LineSplitter())
-      .forEach(onOutput);
+      .forEach((line) => onOutput(withoutUserInfo(line)));
   final output = Future.wait([read(process.stdout), read(process.stderr)]);
   final exitCode = await process.exitCode;
   // A program that a hook left running can keep the output open.
@@ -124,6 +133,8 @@ Future<int> followProcess(
 ///
 /// Pass [shell] false when [args] hold a branch name: it may contain `&`, which
 /// `cmd.exe` on Windows reads as the end of the command.
+///
+/// The error output comes without secrets in addresses, see [withoutUserInfo].
 Future<ProcessResult> runGit(
   List<String> args, {
   required String workingDir,
@@ -134,13 +145,19 @@ Future<ProcessResult> runGit(
 }) async {
   // Caller [environment] goes AFTER kGitEnvironment so it can override it.
   // Use it for secrets (see GitTokenService.authEnv) — never put them in args.
-  return Process.run(
+  final result = await Process.run(
     executable ?? await GitService.gitPath,
     args,
     workingDirectory: workingDir,
     runInShell: shell,
     environment: {...kGitEnvironment, ...?environment},
     stdoutEncoding: stdoutEncoding,
+  );
+  return ProcessResult(
+    result.pid,
+    result.exitCode,
+    result.stdout,
+    withoutUserInfo(result.stderr as String),
   );
 }
 

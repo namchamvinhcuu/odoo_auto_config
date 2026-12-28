@@ -671,6 +671,8 @@
   "publishModulesSuccess": "Đã publish thành công {name}",
   "publishModulesFailed": "Publish {name} thất bại: {error}",
   "publishModulesSelect": "Chọn module để publish",
+  "publishModulesUnfinished": "Chưa xong: hãy publish lại",
+  "publishModulesOtherRepo": "thư mục này đã là một git repo riêng",
   "publishModulesPublish": "Publish",
   "publishModulesCreatingRepo": "Đang tạo repo: {name}",
 

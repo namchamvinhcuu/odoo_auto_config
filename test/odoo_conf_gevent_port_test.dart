@@ -103,7 +103,7 @@ void main() {
     test('repo listing passes the token via curl stdin config, not argv (-H)',
         () {
       final sh = OdooTemplates.gitRepositoriesSh(org: 'acme');
-      expect(sh, contains('curl -s -K -'));
+      expect(sh, contains('curl -sS -K -'));
       expect(sh, contains(r'header = \"Authorization: token $TOKEN\"'));
       expect(sh, isNot(contains('-H "Authorization')));
       expect(sh, isNot(contains("-H 'Authorization")));

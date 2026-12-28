@@ -9,11 +9,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/fake_gh.dart';
 
 void main() {
-  test(
-      'CreatePRDialog and RepoCreatePRDialog with a fake gh',
-      () => runWithFakeGh('pr_dialogs_main.dart',
-          rows: 36,
-          script: '[ "\$1" != pr ] || echo https://example.invalid/pull/1'),
-      skip: Platform.isWindows,
-      timeout: const Timeout(Duration(minutes: 3)));
+  // Hai lần chạy: gộp lại thì quá lâu khi máy bận.
+  for (final (dialog, rows) in [
+    ('CreatePRDialog', 27),
+    ('RepoCreatePRDialog', 30),
+  ]) {
+    test(
+        '$dialog with a fake gh',
+        () => runWithFakeGh('pr_dialogs_main.dart',
+            group: dialog,
+            rows: rows,
+            script: '[ "\$1" != pr ] || echo https://example.invalid/pull/1'),
+        skip: Platform.isWindows,
+        timeout: const Timeout(Duration(minutes: 3)));
+  }
 }
